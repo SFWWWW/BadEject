@@ -141,11 +141,11 @@ flowchart TB
 
 | `pkt_type` | 名称 | 方向 | 负载结构（小端） | 整包长度 | 职责说明 |
 | :---: | :--- | :---: | :--- | :---: | :--- |
-| `0x30` (48) | `EJECTOR_TELEMETRY` | Device → Host (20 Hz) | `<BBhhhhHHHI`（state, flags, rpm_l, rpm_r, pitch_ddeg, yaw_ddeg, bus_mv, shot_count, fault_mask, uptime_ms） | **42 B** | 上报状态机、实际轮速/云台角（0.1°）、母线电压、累计发球数、故障/光电/近距位图 |
+| `0x30` (48) | `EJECTOR_TELEMETRY` | Device → Host (20 Hz) | `<BBhhhhHHHHI`（state, flags, rpm_l, rpm_r, pitch_ddeg, yaw_ddeg, bus_mv, shot_count, fault_mask, proximity_mm, uptime_ms） | **42 B** | 上报状态机、实际轮速/云台角（0.1°）、母线电压、累计发球数、故障位图、二期测距（mm） |
 | `0x31` (49) | `EJECTOR_CMD_PREPARE` | Host → Device | `<IhhhhH`（cmd_id, target_rpm_l, target_rpm_r, pitch_ddeg, yaw_ddeg, slew_ms） | **34 B** | **前馈预偏指令**：提前转动 Pitch/Yaw 并预热摩擦轮转速，不触发分球 |
 | `0x32` (50) | `EJECTOR_CMD_FIRE` | Host → Device | `<IQhhhhBB`（shot_id, fire_host_ts_us, rpm_l, rpm_r, pitch_ddeg, yaw_ddeg, mode, speed_limit_pct） | **42 B** | **精确击发指令**：支持立即发球或按同步后的主机微秒时间戳定拍发球 |
 | `0x33` (51) | `EJECTOR_EVENT` | Device → Host | `<IBBHQ`（shot_id, event_code, retry_cnt, aux_val, event_device_ts_us） | **36 B** | 上报出膛确认（`FIRED`）、光电过球（预留）、卡球（`JAM`）、急停（`ESTOP`）精确微秒时刻 |
-| `0x34` (52) | `EJECTOR_ESTOP` | Host → Device | `<BBH`（action: 0=ESTOP, 1=DISARM, 2=ARM; reason_code; reserved） | **24 B** | 高优先级安全急停 / 解锁上膛指令 |
+| `0x34` (52) | `EJECTOR_ESTOP` | Host → Device | `<BBH`（action: 0=ESTOP, 1=DISARM, 2=ARM, 3=RESET_FAULT; reason_code; reserved） | **24 B** | 高优先级安全急停 / 解锁上膛 / 故障复位指令 |
 
 ### 4.3 与 `RallyPaw` 的两级协同接口（不改动 `RallyPaw` 核心架构）
 

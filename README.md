@@ -8,14 +8,29 @@
 
 ---
 
+## ⚡ 零硬件先体验：一行命令启动仿真中控与 Web 看板（Step 1A）
+
+无需购买任何电机、舵机或开发板，现在就可以直接跑通完整 **`BadBus v1` 真实本地 UDP 仿真 + RK4 弹道求解 + 四端因果时间轴 + 双模离线 AI 引擎**：
+
+- **Linux / 终端运行**：`bash scripts/run_demo.sh`（见 [scripts/run_demo.sh](scripts/run_demo.sh)）
+- **Windows**：双击 [scripts/run_demo.bat](scripts/run_demo.bat)
+- **macOS**：双击 [scripts/run_demo.command](scripts/run_demo.command)
+
+启动后打开浏览器访问 **`http://localhost:8000`**（同一 Wi-Fi 下手机/平板访问 `http://<电脑局域网IP>:8000`）：
+- 顶部 **红帽急停（快捷键 `Esc`/`Space`）** + **2.0 s 安全解锁倒计时** + **新手软限速围栏（40%–100%）**；
+- 左侧实时渲染 **2D 九宫格点击选点球场** 与 **侧视 RK4 气动阻力飞行弧线 / 过网净高**；
+- 右侧自由切换 **Mode A（基础/标定/LUT）**、**Mode B（导入 `RallyPaw` `shot_analytics.json` 自动诊断套餐）**、**Mode C（实时位姿外推 + `PREPARE/FIRE` 前馈预偏）**，内置语音纠错播报开关与 **断网 1.5 s 看门狗 / 急停 / 二期卡球 / 近距人影** 故障注入实验。
+
+---
+
 ## 🎯 核心特性与一期边界
 
 - **一期极致低成本纯自研（≤ ¥1,000，目标 ¥677–927）**：标准羽毛球真实半场/全场轻量双轴机（双 2212 无刷摩擦轮 + Pitch/Yaw 25–35 kg 舵机 + `608ZZ` 副轴承云台 + 20~30 球极简擒纵分球筒 + 12V 开关电源），摆放在对场发球线附近（距网 1.5–2.5 m），覆盖高远/吊球/平抽/网前多点组合球路；载板与结构同步预留二期旧球防卡光电/拨球与人体近距急停（DNP）接口。
 - **四端统一 `BadBus v1` 协议**：向后兼容 `BadArm` / `BadStep` 的 20 B 帧头、≤250 B UDP/ESP-NOW 载荷与 `±1.5 ms` 四时间戳对表，新增 `device_type=6` 与 `0x30–0x34` 发球机遥测/前馈预偏/击发/事件/急停包；同时支持导入 `RallyPaw` 的 `shot_analytics.json` 及局域网实时位姿协同。
 - **全离线双模 AI 智能训练（可自由切换，云端后期可选）**：
-  - **基础/标定模式**：定点、组合球路脚本与 3×3 九宫格实机弹道标定；
-  - **数据驱动计划模式**：融合 `RallyPaw` + `BadStep` + `BadArm` 数据自动诊断动作与球路短板，生成纠错训练套餐；
-  - **实时预判调动模式**：融合实时姿态/重心/挥拍状态预判回位空当，通过 `PREPARE` 前馈预偏补偿云台转向延迟，实现动态调动与实时纠错。
+  - **Mode A｜基础/标定模式**：定点、组合球路脚本与 3×3 九宫格实机弹道标定 LUT；
+  - **Mode B｜数据驱动计划模式**：融合 `RallyPaw` + `BadStep` + `BadArm` 数据自动诊断动作与球路短板，生成纠错训练套餐；
+  - **Mode C｜实时预判调动模式**：融合实时姿态/重心/挥拍状态预判回位空当，通过 `PREPARE` 前馈预偏补偿云台转向延迟，实现动态调动与实时纠错。
 - **硬性安全红线**：物理 12V 主干急停开关（配 40A 继电器与 `J_ESTOP` 状态回采）+ 全封闭 3D 打印转轮防护罩 + 全通道 `330Ω + 10kΩ` 上电防误转下拉 + `SS34` 肖特基抗舵机掉电隔离 + 1.5 s 心跳看门狗 + 2 秒声光倒计时。
 
 ---
@@ -43,10 +58,28 @@
 
 ---
 
+## 💻 软件架构与源码地图（`SW v0.1.0`）
+
+- **版本与变更日志**：[backend/VERSION](backend/VERSION) · [CHANGELOG_SW.md](CHANGELOG_SW.md) · [requirements.txt](requirements.txt)
+- **统一协议真源**：[protocol/badbus_eject_schema.json](protocol/badbus_eject_schema.json)
+- **Python FastAPI 后端（纯标准库 + FastAPI/Uvicorn，零 `numpy`/`h5py` 硬依赖）**：
+  - 入口与 REST/WS 接口：[backend/app.py](backend/app.py) · 全局配置与九宫格：[backend/config.py](backend/config.py)
+  - `BadBus v1` 编解码与异步 UDP 服务：[backend/badbus.py](backend/badbus.py)
+  - RK4 二次空气阻力 3D 弹道与 LUT：[backend/ballistics.py](backend/ballistics.py)
+  - 离线双模 AI 引擎（Mode A/B/C）：[backend/ai_engine.py](backend/ai_engine.py)
+  - 真实 UDP 硬件与运动员联合仿真器：[backend/simulator.py](backend/simulator.py)
+  - 多模态科研录制器（HDF5/JSONL）：[backend/storage.py](backend/storage.py)
+- **零构建响应式 Web 控制台**：[index.html](backend/static/index.html) · [styles.css](backend/static/styles.css) · [app.js](backend/static/app.js)
+- **自动化测试套件**：[tests/](tests)（协议、弹道、AI/安全、实时 API/WebSocket/1.5s 看门狗、硬件 DRC/LVS/STL）
+
+---
+
 ## 📚 项目文档
 
 1. **[01 需求分析、系统架构与开发顺序定稿](docs/01_requirements_architecture_and_roadmap.md)** —— 完整记录需求边界、商用改装 vs 纯自研成本论证、`BadBus v1` 扩展契约、`RallyPaw` 协同方案、安全红线与分阶段开发路线图。
 2. **[02 一期采购 BOM（¥677–927）、机械设计与防卡预留指南](docs/02_bom_and_mechanical_guide.md)** —— 淘宝选品关键词、6 大避坑指南、发射速度动力学验算与二期旧球三级防卡预留设计。
+3. **[03 BadBus v1 扩展协议与 RallyPaw 协同契约](docs/03_badbus_eject_protocol.md)** —— 20 B 包头、`0x30–0x34` 精确结构、Level 1/2 `RallyPaw` 接口与四端因果时间轴对齐。
+4. **[04 RK4 弹道反演、九宫格标定与双模离线 AI 设计](docs/04_ballistics_and_ai_modes.md)** —— 二次空气阻力 RK4 模型、`RallyPaw` 对齐九宫格编码、`Mode B/C` 算法说明。
 
 ---
 
@@ -54,7 +87,7 @@
 
 - [x] **Step 0**：对齐四端架构与成本边界，完成《需求分析、系统架构与开发顺序定稿》
 - [x] **Step 1B**：完成 **¥677–927 淘宝采购与避坑 BOM**、**4 份水密 3D 打印结构件（OpenSCAD/STL）+ 二期防卡设计方案**、**嘉立创经济型 ESP32-S3 载板（KiCad/BOM/CPL/DRC/LVS）** 与自动化硬件校验测试
-- [ ] **Step 1A**：搭建与 `BadArm`/`BadStep` 同源的 **Python FastAPI 聚合中控 + RK4 羽毛球弹道物理仿真器 + 零构建 Web 看板 + 双模 AI 引擎 + `BadBus v1` 扩展协议与自动化测试**（零硬件即可完整体验与联调）
+- [x] **Step 1A**：完成 **`BadBus v1` 扩展协议与 Schema**、**RK4 羽毛球弹道物理仿真器与 9 宫格 LUT**、**FastAPI 聚合中控**、**双模离线 AI 引擎（Mode A/B/C）**、**零构建 Web 看板** 与全链路自动化测试
 - [ ] **Step 1C**：完成 **ESP32-S3 双版本固件（PlatformIO + Arduino）**、实机组装、安全四级自检与球场 9 宫格弹道标定
 - [ ] **Step 1D**：打通 `BadStep` + `BadArm` + `RallyPaw` 四端协同与单人精训 HDF5 科研对照实验
 - [ ] **Phase 2（经费到位后）**：独立边缘算力（Jetson/RK3588）+ 旧球主动防卡 100+ 球大容量仓 + 锂电池便携化 + 高速重杀升级 + 部活多人队列轮换 + 可选云端 LLM 教练

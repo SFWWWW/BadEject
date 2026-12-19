@@ -1,0 +1,319 @@
+{
+  "schema_name": "BadBus",
+  "schema_version": 1,
+  "extension_name": "BadEject",
+  "description": "BadEject 羽毛球智能发球与四端协同统一通信契约（100% 向后兼容 BadArm/BadStep BadBus v1，新增 device_type=6 发球机节点与 0x30..0x34 控制/遥测/事件/急停包；单包<=250字节，原生兼容 Wi-Fi UDP 与 ESP-NOW）",
+  "endianness": "little-endian",
+  "max_packet_bytes": 250,
+  "header": {
+    "struct_format": "<2sBBBBHIQ",
+    "size_bytes": 20,
+    "fields": [
+      {
+        "name": "magic",
+        "type": "char[2]",
+        "offset": 0,
+        "size": 2,
+        "fixed_value": "BA",
+        "description": "协议魔数标识，快速过滤非 BadBus 干扰包"
+      },
+      {
+        "name": "version",
+        "type": "uint8",
+        "offset": 2,
+        "size": 1,
+        "fixed_value": 1,
+        "description": "协议版本号"
+      },
+      {
+        "name": "pkt_type",
+        "type": "uint8",
+        "offset": 3,
+        "size": 1,
+        "enum": {
+          "HEARTBEAT": 1,
+          "SYNC_REQ": 2,
+          "SYNC_RESP": 3,
+          "ARMBAND_BATCH": 16,
+          "INSOLE_BATCH": 32,
+          "EJECTOR_TELEMETRY": 48,
+          "EJECTOR_CMD_PREPARE": 49,
+          "EJECTOR_CMD_FIRE": 50,
+          "EJECTOR_EVENT": 51,
+          "EJECTOR_ESTOP": 52
+        },
+        "description": "数据包类型（0x01..0x20 继承自 BadArm/BadStep；0x30..0x34 为 BadEject 专段）"
+      },
+      {
+        "name": "device_type",
+        "type": "uint8",
+        "offset": 4,
+        "size": 1,
+        "enum": {
+          "ARMBAND_4CH_IMU": 1,
+          "INSOLE_LEFT": 2,
+          "INSOLE_RIGHT": 3,
+          "RACKET_IMU": 4,
+          "CAMERA_NODE": 5,
+          "SHUTTLE_EJECTOR": 6
+        },
+        "description": "设备节点类型"
+      },
+      {
+        "name": "device_id",
+        "type": "uint8",
+        "offset": 5,
+        "size": 1,
+        "range": [0, 254],
+        "description": "设备编号（0 保留给场边上位机主机心跳/指令源，1~254 为现场节点）"
+      },
+      {
+        "name": "payload_len",
+        "type": "uint16",
+        "offset": 6,
+        "size": 2,
+        "description": "紧随包头之后的负载字节数"
+      },
+      {
+        "name": "seq",
+        "type": "uint32",
+        "offset": 8,
+        "size": 4,
+        "description": "单调递增包序号，用于丢包率统计"
+      },
+      {
+        "name": "timestamp_us",
+        "type": "uint64",
+        "offset": 12,
+        "size": 8,
+        "description": "发包方微秒级单调时钟"
+      }
+    ]
+  },
+  "enums": {
+    "ejector_state": {
+      "DISARMED": 0,
+      "ARMING_COUNTDOWN": 1,
+      "IDLE_ARMED": 2,
+      "PREPARING": 3,
+      "FIRING": 4,
+      "JAM_RECOVERY": 5,
+      "FAULT_ESTOP": 6,
+      "PROXIMITY_PAUSE": 7
+    },
+    "ejector_event": {
+      "ARMED": 1,
+      "DISARMED": 2,
+      "PREPARE_DONE": 3,
+      "FIRED": 4,
+      "PHOTO_GATE_PASS": 5,
+      "JAM_RETRY": 6,
+      "JAM_DETECTED": 7,
+      "ESTOP_TRIGGERED": 8,
+      "WATCHDOG_TIMEOUT": 9,
+      "PROXIMITY_PAUSE": 10,
+      "PROXIMITY_CLEAR": 11,
+      "FAULT_RESET": 12
+    },
+    "estop_action": {
+      "ESTOP": 0,
+      "DISARM": 1,
+      "ARM": 2,
+      "RESET_FAULT": 3
+    },
+    "fault_mask_bits": {
+      "0": "HW_ESTOP_ACTIVE",
+      "1": "WATCHDOG_TIMEOUT",
+      "2": "JAM_DETECTED",
+      "3": "PROXIMITY_BLOCKED",
+      "4": "UNDERVOLTAGE_12V",
+      "5": "OVERVOLTAGE_12V",
+      "6": "HOST_ESTOP_ACTIVE"
+    },
+    "telemetry_flag_bits": {
+      "0": "ARMED",
+      "1": "HW_ESTOP_CLOSED_OK",
+      "2": "PHOTO_GATE_PRESENT",
+      "3": "USONIC_PRESENT",
+      "4": "HOST_HEARTBEAT_OK",
+      "5": "SHUTTLE_IN_BREECH"
+    }
+  },
+  "payloads": {
+    "HEARTBEAT": {
+      "pkt_type": 1,
+      "direction": "bidirectional",
+      "struct_format": "<HH",
+      "payload_bytes": 4,
+      "total_packet_bytes": 24,
+      "fields": [
+        {"name": "flags", "type": "uint16", "description": "状态位图"},
+        {"name": "battery_mv", "type": "uint16", "description": "电源电压（毫伏）"}
+      ]
+    },
+    "SYNC_REQ": {
+      "pkt_type": 2,
+      "direction": "device_to_host",
+      "struct_format": "<QQQ",
+      "payload_bytes": 24,
+      "total_packet_bytes": 44,
+      "fields": [
+        {"name": "t1_device_us", "type": "uint64", "description": "设备发出时刻"},
+        {"name": "t2_host_rx_us", "type": "uint64", "description": "请求包可携带上次 offset_us（无符号回绕）"},
+        {"name": "t3_host_tx_us", "type": "uint64", "description": "请求包可携带上次 rtt_us"}
+      ]
+    },
+    "SYNC_RESP": {
+      "pkt_type": 3,
+      "direction": "host_to_device",
+      "struct_format": "<QQQ",
+      "payload_bytes": 24,
+      "total_packet_bytes": 44,
+      "fields": [
+        {"name": "t1_device_us", "type": "uint64", "description": "原样回显设备 t1"},
+        {"name": "t2_host_rx_us", "type": "uint64", "description": "主机收到时刻"},
+        {"name": "t3_host_tx_us", "type": "uint64", "description": "主机回发时刻"}
+      ]
+    },
+    "ARMBAND_BATCH": {
+      "pkt_type": 16,
+      "direction": "device_to_host",
+      "meta_struct_format": "<BBHH",
+      "meta_bytes": 6,
+      "emg_sample_struct_format": "<4i",
+      "imu_sample_struct_format": "<6h",
+      "default_emg_count": 10,
+      "default_imu_count": 5,
+      "payload_bytes": 226,
+      "total_packet_bytes": 246,
+      "units": {
+        "emg": "0.1 uV per LSB",
+        "imu_accel": "1 milli-g per LSB",
+        "imu_gyro": "0.1 deg/s per LSB"
+      }
+    },
+    "INSOLE_BATCH": {
+      "pkt_type": 32,
+      "direction": "device_to_host",
+      "meta_struct_format": "<BBHH",
+      "meta_bytes": 6,
+      "pressure_sample_struct_format": "<8H",
+      "imu_sample_struct_format": "<6h",
+      "default_pressure_count": 4,
+      "default_num_zones": 8,
+      "payload_bytes": 118,
+      "total_packet_bytes": 138,
+      "units": {
+        "pressure": "0.1 kPa per LSB",
+        "imu_accel": "1 milli-g per LSB",
+        "imu_gyro": "0.1 deg/s per LSB"
+      }
+    },
+    "EJECTOR_TELEMETRY": {
+      "pkt_type": 48,
+      "direction": "device_to_host",
+      "struct_format": "<BBhhhhHHHHI",
+      "payload_bytes": 22,
+      "total_packet_bytes": 42,
+      "rate_hz": 20,
+      "fields": [
+        {"name": "state", "type": "uint8", "description": "ejector_state 枚举值"},
+        {"name": "flags", "type": "uint8", "description": "telemetry_flag_bits 位图"},
+        {"name": "rpm_l", "type": "int16", "description": "左摩擦轮当前转速 (RPM)"},
+        {"name": "rpm_r", "type": "int16", "description": "右摩擦轮当前转速 (RPM)"},
+        {"name": "pitch_ddeg", "type": "int16", "description": "当前俯仰角 (0.1 deg)"},
+        {"name": "yaw_ddeg", "type": "int16", "description": "当前水平偏角 (0.1 deg)"},
+        {"name": "bus_mv", "type": "uint16", "description": "12V 主母线电压 (mV)"},
+        {"name": "shot_count", "type": "uint16", "description": "本次上电累计发球数"},
+        {"name": "fault_mask", "type": "uint16", "description": "fault_mask_bits 故障位图"},
+        {"name": "proximity_mm", "type": "uint16", "description": "二期超声波/ToF 测距值 (mm; 65535 表示未安装)"},
+        {"name": "uptime_ms", "type": "uint32", "description": "设备运行毫秒数"}
+      ]
+    },
+    "EJECTOR_CMD_PREPARE": {
+      "pkt_type": 49,
+      "direction": "host_to_device",
+      "struct_format": "<IhhhhH",
+      "payload_bytes": 14,
+      "total_packet_bytes": 34,
+      "fields": [
+        {"name": "cmd_id", "type": "uint32", "description": "预偏指令序号"},
+        {"name": "target_rpm_l", "type": "int16", "description": "目标左轮转速 (RPM)"},
+        {"name": "target_rpm_r", "type": "int16", "description": "目标右轮转速 (RPM)"},
+        {"name": "pitch_ddeg", "type": "int16", "description": "目标俯仰角 (0.1 deg)"},
+        {"name": "yaw_ddeg", "type": "int16", "description": "目标水平偏角 (0.1 deg)"},
+        {"name": "slew_ms", "type": "uint16", "description": "预期云台转向窗口 (ms)"}
+      ]
+    },
+    "EJECTOR_CMD_FIRE": {
+      "pkt_type": 50,
+      "direction": "host_to_device",
+      "struct_format": "<IQhhhhBB",
+      "payload_bytes": 22,
+      "total_packet_bytes": 42,
+      "fields": [
+        {"name": "shot_id", "type": "uint32", "description": "单拍唯一编号，用于因果时间轴 t_fire->t_split->t_stroke 对齐"},
+        {"name": "fire_host_ts_us", "type": "uint64", "description": "计划击发的主机单调微秒时刻 (0 表示立即击发)"},
+        {"name": "rpm_l", "type": "int16", "description": "击发左轮转速 (RPM)"},
+        {"name": "rpm_r", "type": "int16", "description": "击发右轮转速 (RPM)"},
+        {"name": "pitch_ddeg", "type": "int16", "description": "击发俯仰角 (0.1 deg)"},
+        {"name": "yaw_ddeg", "type": "int16", "description": "击发水平偏角 (0.1 deg)"},
+        {"name": "mode", "type": "uint8", "description": "0=ModeA 基础/标定, 1=ModeB 诊断套餐, 2=ModeC 实时预判"},
+        {"name": "speed_limit_pct", "type": "uint8", "description": "新手软限速百分比 (40..100)"}
+      ]
+    },
+    "EJECTOR_EVENT": {
+      "pkt_type": 51,
+      "direction": "device_to_host",
+      "struct_format": "<IBBHQ",
+      "payload_bytes": 16,
+      "total_packet_bytes": 36,
+      "fields": [
+        {"name": "shot_id", "type": "uint32", "description": "关联击发编号 (无关联填 0)"},
+        {"name": "event_code", "type": "uint8", "description": "ejector_event 枚举值"},
+        {"name": "retry_cnt", "type": "uint8", "description": "卡球自动脱困重试次数"},
+        {"name": "aux_val", "type": "uint16", "description": "附加信息（如距离 mm、故障码或耗时 ms）"},
+        {"name": "event_device_ts_us", "type": "uint64", "description": "事件精确发生的设备微秒时间戳"}
+      ]
+    },
+    "EJECTOR_ESTOP": {
+      "pkt_type": 52,
+      "direction": "host_to_device",
+      "struct_format": "<BBH",
+      "payload_bytes": 4,
+      "total_packet_bytes": 24,
+      "fields": [
+        {"name": "action", "type": "uint8", "description": "0=ESTOP, 1=DISARM, 2=ARM, 3=RESET_FAULT"},
+        {"name": "reason_code", "type": "uint8", "description": "原因代码 (0=正常/手动, 1=UI急停, 2=失联, 3=卡球, 4=近距)"},
+        {"name": "reserved", "type": "uint16", "description": "预留字节 (填 0)"}
+      ]
+    }
+  },
+  "http_and_ws_api": {
+    "api_prefix": "/api/v1",
+    "endpoints": [
+      {"method": "GET", "path": "/api/v1/health", "purpose": "服务健康检查、软硬件版本与在线节点数"},
+      {"method": "GET", "path": "/api/v1/devices", "purpose": "四端节点状态、时钟偏移、丢包率与发球机遥测"},
+      {"method": "POST", "path": "/api/v1/ejector/arm", "purpose": "触发 2.0s 声光倒计时解锁上膛"},
+      {"method": "POST", "path": "/api/v1/ejector/disarm", "purpose": "安全解除武装并停轮"},
+      {"method": "POST", "path": "/api/v1/ejector/estop", "purpose": "软件急停并锁死 FAULT_ESTOP"},
+      {"method": "POST", "path": "/api/v1/ejector/reset_fault", "purpose": "人工确认清障后复位故障至 DISARMED"},
+      {"method": "POST", "path": "/api/v1/ejector/solve", "purpose": "RK4 弹道反解并预览 3D 飞行弧线与过网净高"},
+      {"method": "POST", "path": "/api/v1/ejector/prepare", "purpose": "下发前馈预偏指令 PREPARE (0x31)"},
+      {"method": "POST", "path": "/api/v1/ejector/fire", "purpose": "解算并下发击发指令 FIRE (0x32)"},
+      {"method": "GET", "path": "/api/v1/calibration/lut", "purpose": "查询 9 宫格实机标定偏置查表"},
+      {"method": "POST", "path": "/api/v1/calibration/lut", "purpose": "更新单个场区 9 宫格标定偏置"},
+      {"method": "POST", "path": "/api/v1/calibration/lut/reset", "purpose": "重置 9 宫格标定偏置"},
+      {"method": "GET", "path": "/api/v1/training/presets", "purpose": "获取 Mode A 预设脚本与 RallyPaw 示例数据"},
+      {"method": "POST", "path": "/api/v1/training/mode", "purpose": "切换并启停 Mode A/B/C 训练调度"},
+      {"method": "POST", "path": "/api/v1/import/rallypaw", "purpose": "导入 RallyPaw shot_analytics.json 生成 Mode B 纠错套餐"},
+      {"method": "POST", "path": "/api/v1/vision/frame", "purpose": "HTTP 上报单帧实时姿态/站位（Mode C）"},
+      {"method": "WS", "path": "/ws/v1/vision/rallypaw", "purpose": "局域网低延迟实时姿态流（Mode C）"},
+      {"method": "POST", "path": "/api/v1/simulator/config", "purpose": "控制虚拟发球机/运动员工况与故障注入"},
+      {"method": "POST", "path": "/api/v1/recording/start", "purpose": "开始多模态训练录制（HDF5/JSONL）"},
+      {"method": "POST", "path": "/api/v1/recording/stop", "purpose": "停止并落盘保存会话"},
+      {"method": "GET", "path": "/api/v1/recording/list", "purpose": "查看历史训练录制"},
+      {"method": "WS", "path": "/ws/v1/stream", "purpose": "20Hz 实时遥测、弹道、因果时间轴与 AI 决策推送"}
+    ]
+  }
+}

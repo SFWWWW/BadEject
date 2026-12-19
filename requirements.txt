@@ -1,0 +1,10 @@
+# BadEject Step 1A Core Dependencies (Pure-Python runtime, zero numpy/h5py required)
+fastapi>=0.110.0
+uvicorn>=0.29.0
+wsproto>=1.2.0
+pydantic>=2.6.0
+websocket-client>=1.7.0
+
+# Optional scientific HDF5 export acceleration (auto-fallback to JSONL if absent)
+# numpy>=1.26.0
+# h5py>=3.10.0
