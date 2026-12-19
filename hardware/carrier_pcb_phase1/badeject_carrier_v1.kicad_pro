@@ -1,0 +1,34 @@
+{
+  "board": {
+    "3dviewports": [],
+    "design_settings": {
+      "defaults": {
+        "board_outline_line_width": 0.1
+      },
+      "rules": {
+        "min_copper_edge_clearance": 0.3,
+        "min_track_width": 0.2,
+        "min_via_diameter": 0.5
+      }
+    }
+  },
+  "meta": {
+    "filename": "badeject_carrier_v1.kicad_pro",
+    "version": 1
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.2,
+        "track_width": 0.25
+      }
+    ]
+  },
+  "sheets": [
+    [
+      "ef27ddc5-af0b-549d-8d74-1b614ab676cb",
+      "Root"
+    ]
+  ]
+}
