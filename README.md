@@ -58,7 +58,7 @@
 
 ---
 
-## 💻 软件架构与源码地图（`SW v0.1.0`）
+## 💻 软件与固件源码地图（`SW v0.1.0`）
 
 - **版本与变更日志**：[backend/VERSION](backend/VERSION) · [CHANGELOG_SW.md](CHANGELOG_SW.md) · [requirements.txt](requirements.txt)
 - **统一协议真源**：[protocol/badbus_eject_schema.json](protocol/badbus_eject_schema.json)
@@ -70,7 +70,10 @@
   - 真实 UDP 硬件与运动员联合仿真器：[backend/simulator.py](backend/simulator.py)
   - 多模态科研录制器（HDF5/JSONL）：[backend/storage.py](backend/storage.py)
 - **零构建响应式 Web 控制台**：[index.html](backend/static/index.html) · [styles.css](backend/static/styles.css) · [app.js](backend/static/app.js)
-- **自动化测试套件**：[tests/](tests)（协议、弹道、AI/安全、实时 API/WebSocket/1.5s 看门狗、硬件 DRC/LVS/STL）
+- **ESP32-S3 双版本主控固件（`MODE 0/1/2` + 二期 DNP 开关）**：
+  - 总览：[firmware/README.md](firmware/README.md) · Arduino 零门槛版：[BadEject_ESP32S3.ino](firmware/arduino_ide_quickstart/BadEject_ESP32S3/BadEject_ESP32S3.ino)
+  - PlatformIO 工程：[platformio.ini](firmware/ejector_esp32s3/platformio.ini) · [main.cpp](firmware/ejector_esp32s3/src/main.cpp) · [ejector_core.h](firmware/ejector_esp32s3/include/ejector_core.h) · [badbus_protocol.h](firmware/ejector_esp32s3/include/badbus_protocol.h) · [pin_config.h](firmware/ejector_esp32s3/include/pin_config.h) · [actuator_hal.h](firmware/ejector_esp32s3/include/actuator_hal.h)
+- **自动化测试套件**：[tests/](tests)（协议、弹道、AI/安全、实时 API/WebSocket/1.5s 看门狗、硬件 DRC/LVS/STL、C++17 跨语言协议与固件状态机校验）
 
 ---
 
@@ -80,6 +83,7 @@
 2. **[02 一期采购 BOM（¥677–927）、机械设计与防卡预留指南](docs/02_bom_and_mechanical_guide.md)** —— 淘宝选品关键词、6 大避坑指南、发射速度动力学验算与二期旧球三级防卡预留设计。
 3. **[03 BadBus v1 扩展协议与 RallyPaw 协同契约](docs/03_badbus_eject_protocol.md)** —— 20 B 包头、`0x30–0x34` 精确结构、Level 1/2 `RallyPaw` 接口与四端因果时间轴对齐。
 4. **[04 RK4 弹道反演、九宫格标定与双模离线 AI 设计](docs/04_ballistics_and_ai_modes.md)** —— 二次空气阻力 RK4 模型、`RallyPaw` 对齐九宫格编码、`Mode B/C` 算法说明。
+5. **[05 ESP32-S3 固件烧录、四级安全上电与九宫格实机标定指南](docs/05_firmware_bringup_and_calibration.md)** —— Arduino/PlatformIO 双方式烧录、Level 1–4 渐进上电验收、LUT 偏置标定与排错表。
 
 ---
 
@@ -88,6 +92,6 @@
 - [x] **Step 0**：对齐四端架构与成本边界，完成《需求分析、系统架构与开发顺序定稿》
 - [x] **Step 1B**：完成 **¥677–927 淘宝采购与避坑 BOM**、**4 份水密 3D 打印结构件（OpenSCAD/STL）+ 二期防卡设计方案**、**嘉立创经济型 ESP32-S3 载板（KiCad/BOM/CPL/DRC/LVS）** 与自动化硬件校验测试
 - [x] **Step 1A**：完成 **`BadBus v1` 扩展协议与 Schema**、**RK4 羽毛球弹道物理仿真器与 9 宫格 LUT**、**FastAPI 聚合中控**、**双模离线 AI 引擎（Mode A/B/C）**、**零构建 Web 看板** 与全链路自动化测试
-- [ ] **Step 1C**：完成 **ESP32-S3 双版本固件（PlatformIO + Arduino）**、实机组装、安全四级自检与球场 9 宫格弹道标定
+- [x] **Step 1C**：完成 **ESP32-S3 双版本固件（PlatformIO + Arduino）**、C++17 跨语言字节级校验与安全状态机测试、四级上电与球场 9 宫格标定指南
 - [ ] **Step 1D**：打通 `BadStep` + `BadArm` + `RallyPaw` 四端协同与单人精训 HDF5 科研对照实验
 - [ ] **Phase 2（经费到位后）**：独立边缘算力（Jetson/RK3588）+ 旧球主动防卡 100+ 球大容量仓 + 锂电池便携化 + 高速重杀升级 + 部活多人队列轮换 + 可选云端 LLM 教练
