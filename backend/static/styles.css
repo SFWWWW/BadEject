@@ -264,3 +264,50 @@ code { background: #0a1220; padding: 1px 5px; border-radius: 4px; color: var(--p
   color: #93c5fd;
   line-height: 1.5;
 }
+
+.dot-incoming { background: #f472b6; }
+.opponent-box {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--panel-alt);
+  border: 1px solid #334155;
+}
+.opponent-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+}
+.range-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.range-inline input[type="range"] {
+  flex: 1;
+  accent-color: #f472b6;
+}
+.dec-sub {
+  margin-top: 5px;
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+.timing-pill {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #0f293a;
+  color: #7dd3fc;
+  border: 1px solid #0ea5e955;
+}
+.timing-pill.lag {
+  background: #3b1f0b;
+  color: #fdba74;
+  border-color: #f9731666;
+}

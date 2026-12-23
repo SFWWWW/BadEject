@@ -89,6 +89,18 @@
     });
   }
 
+  const UPPER_ZONES = [
+    { id: 1, r: 0, c: 0, code: "U1", x0: 0, y0: 4.50, w: COURT_W / 3, h: 2.20 },
+    { id: 2, r: 0, c: 1, code: "U2", x0: COURT_W / 3, y0: 4.50, w: COURT_W / 3, h: 2.20 },
+    { id: 3, r: 0, c: 2, code: "U3", x0: (COURT_W * 2) / 3, y0: 4.50, w: COURT_W / 3, h: 2.20 },
+    { id: 4, r: 1, c: 0, code: "U4", x0: 0, y0: 2.10, w: COURT_W / 3, h: 2.40 },
+    { id: 5, r: 1, c: 1, code: "U5", x0: COURT_W / 3, y0: 2.10, w: COURT_W / 3, h: 2.40 },
+    { id: 6, r: 1, c: 2, code: "U6", x0: (COURT_W * 2) / 3, y0: 2.10, w: COURT_W / 3, h: 2.40 },
+    { id: 7, r: 2, c: 0, code: "U7", x0: 0, y0: 0.0, w: COURT_W / 3, h: 2.10 },
+    { id: 8, r: 2, c: 1, code: "U8", x0: COURT_W / 3, y0: 0.0, w: COURT_W / 3, h: 2.10 },
+    { id: 9, r: 2, c: 2, code: "U9", x0: (COURT_W * 2) / 3, y0: 0.0, w: COURT_W / 3, h: 2.10 },
+  ];
+
   function drawCourt(state) {
     const canvas = $("court-canvas");
     const ctx = canvas.getContext("2d");
@@ -96,9 +108,9 @@
     const H = canvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    // Court viewport maps y in [3.2, 13.7], x in [-0.35, 6.45]
+    // Full-court viewport maps y in [-0.35, 13.75], x in [-0.35, 6.45]
     const xMin = -0.35, xMax = COURT_W + 0.35;
-    const yMin = 3.2, yMax = COURT_L + 0.35;
+    const yMin = -0.35, yMax = COURT_L + 0.35;
     const pad = 22;
     const sx = (W - pad * 2) / (xMax - xMin);
     const sy = (H - pad * 2) / (yMax - yMin);
@@ -107,7 +119,26 @@
 
     // Green court surface
     ctx.fillStyle = "#0e3b2e";
-    ctx.fillRect(toX(0), toY(yMin + 0.2), COURT_W * sx, (COURT_L - (yMin + 0.2)) * sy);
+    ctx.fillRect(toX(0), toY(0), COURT_W * sx, COURT_L * sy);
+
+    // Subtle upper-half U1-U9 grid for incoming shot prediction
+    const inc = state?.latest_incoming_prediction;
+    const incActiveZone = inc && inc.stage !== "collecting" ? inc.upper_zone_id : -1;
+    UPPER_ZONES.forEach((uz) => {
+      const ux0 = toX(uz.x0);
+      const uy0 = toY(uz.y0);
+      const uw = uz.w * sx;
+      const uh = uz.h * sy;
+      const isHit = uz.id === incActiveZone;
+      ctx.fillStyle = isHit ? "rgba(244, 114, 182, 0.25)" : "rgba(148, 163, 184, 0.03)";
+      ctx.fillRect(ux0, uy0, uw, uh);
+      ctx.strokeStyle = isHit ? "#f472b6" : "rgba(226, 232, 240, 0.14)";
+      ctx.lineWidth = isHit ? 2.0 : 0.8;
+      ctx.strokeRect(ux0, uy0, uw, uh);
+      ctx.fillStyle = isHit ? "#f9a8d4" : "rgba(148, 163, 184, 0.55)";
+      ctx.font = isHit ? "bold 11px sans-serif" : "10px sans-serif";
+      ctx.fillText(uz.code, ux0 + 6, uy0 + 14);
+    });
 
     // 9-grid overlay on lower half (y >= 6.70)
     const rowBounds = [NET_Y, NET_Y + 2.20, NET_Y + 4.60, COURT_L];
@@ -125,21 +156,21 @@
 
       ctx.fillStyle = z.id === selectedZoneId ? "#fde047" : "#94a3b8";
       ctx.font = "bold 12px sans-serif";
-      ctx.fillText(z.code, x0 + 8, y0 + 18);
+      ctx.fillText(z.code, x0 + 8, y0 + 17);
       ctx.font = "11px sans-serif";
-      ctx.fillText(z.name, x0 + 8, y0 + 34);
+      ctx.fillText(z.name, x0 + 8, y0 + 32);
     });
 
     // Court boundary lines
     ctx.strokeStyle = "#e2e8f0";
     ctx.lineWidth = 2;
-    ctx.strokeRect(toX(0), toY(yMin + 0.2), COURT_W * sx, (COURT_L - (yMin + 0.2)) * sy);
+    ctx.strokeRect(toX(0), toY(0), COURT_W * sx, COURT_L * sy);
     // Singles side lines
     ctx.strokeStyle = "rgba(226, 232, 240, 0.5)";
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(toX(0.46), toY(yMin + 0.2)); ctx.lineTo(toX(0.46), toY(COURT_L));
-    ctx.moveTo(toX(COURT_W - 0.46), toY(yMin + 0.2)); ctx.lineTo(toX(COURT_W - 0.46), toY(COURT_L));
+    ctx.moveTo(toX(0.46), toY(0)); ctx.lineTo(toX(0.46), toY(COURT_L));
+    ctx.moveTo(toX(COURT_W - 0.46), toY(0)); ctx.lineTo(toX(COURT_W - 0.46), toY(COURT_L));
     ctx.stroke();
 
     // Net line
@@ -172,11 +203,42 @@
 
     ctx.fillStyle = "#38bdf8";
     ctx.beginPath();
-    ctx.arc(toX(lx), toY(ly), 10, 0, Math.PI * 2);
+    ctx.arc(toX(lx), toY(ly), 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#e0f2fe";
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText("BadEject", toX(lx) - 24, toY(ly) - 14);
+    ctx.font = "bold 10px sans-serif";
+    ctx.fillText("BadEject", toX(lx) - 22, toY(ly) - 12);
+
+    // Incoming shuttle few-frame predicted arc (pink)
+    if (inc?.predicted_points_3d?.length > 1) {
+      ctx.strokeStyle = "#f472b6";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      inc.predicted_points_3d.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(toX(p.x), toY(p.y));
+        else ctx.lineTo(toX(p.x), toY(p.y));
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Observed 3D points (if available)
+      (inc.observed_points || []).forEach((pt) => {
+        if (pt.x != null && pt.y != null) {
+          ctx.fillStyle = "#fbcfe8";
+          ctx.beginPath();
+          ctx.arc(toX(pt.x), toY(pt.y), 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      // Predicted landing marker
+      ctx.strokeStyle = "#f472b6";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(toX(inc.predicted_landing_x), toY(inc.predicted_landing_y), 6.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Active solved trajectory top-down line
     const sol = state?.latest_solution;
@@ -201,7 +263,7 @@
     (state?.recent_landings || []).forEach((pt, idx) => {
       ctx.fillStyle = `rgba(249, 115, 22, ${Math.max(0.22, 1 - idx * 0.045)})`;
       ctx.beginPath();
-      ctx.arc(toX(pt.x), toY(pt.y), 4.5, 0, Math.PI * 2);
+      ctx.arc(toX(pt.x), toY(pt.y), 4.2, 0, Math.PI * 2);
       ctx.fill();
     });
 
@@ -210,19 +272,23 @@
     if (pose) {
       ctx.fillStyle = "#34d399";
       ctx.beginPath();
-      ctx.arc(toX(pose.player_x), toY(pose.player_y), 8.5, 0, Math.PI * 2);
+      ctx.arc(toX(pose.player_x), toY(pose.player_y), 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = "#052e1e";
       ctx.lineWidth = 2;
       ctx.stroke();
 
+      const oppDec = state?.latest_opponent_decision;
       const dec = state?.last_decision;
-      if (dec) {
+      const predPt = state?.coach_policy === "simulated_opponent" && oppDec
+        ? { x: oppDec.predicted_player_x, y: oppDec.predicted_player_y }
+        : (dec ? { x: dec.predicted_x, y: dec.predicted_y } : null);
+      if (predPt) {
         ctx.strokeStyle = "#a78bfa";
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(toX(pose.player_x), toY(pose.player_y));
-        ctx.lineTo(toX(dec.predicted_x), toY(dec.predicted_y));
+        ctx.lineTo(toX(predPt.x), toY(predPt.y));
         ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -236,7 +302,7 @@
     const H = canvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    const yMin = 4.2, yMax = COURT_L + 0.4;
+    const yMin = 0.0, yMax = COURT_L + 0.4;
     const zMin = 0.0, zMax = 4.6;
     const padL = 34, padR = 16, padT = 18, padB = 26;
     const toX = (y) => padL + ((y - yMin) / (yMax - yMin)) * (W - padL - padR);
@@ -274,7 +340,22 @@
 
     // Launcher height marker
     ctx.fillStyle = "#38bdf8";
-    ctx.fillRect(toX(4.70) - 5, toZ(1.18), 10, toZ(0) - toZ(1.18));
+    ctx.fillRect(toX(4.70) - 4, toZ(1.18), 8, toZ(0) - toZ(1.18));
+
+    // Incoming player return arc (pink)
+    const inc = state?.latest_incoming_prediction;
+    if (inc?.predicted_points_3d?.length > 1) {
+      ctx.strokeStyle = "#f472b6";
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      inc.predicted_points_3d.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(toX(p.y), toZ(p.z));
+        else ctx.lineTo(toX(p.y), toZ(p.z));
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     const sol = state?.latest_solution;
     if (sol?.trajectory?.points_3d?.length) {
@@ -324,11 +405,37 @@
       speakCue(state.latest_cue_zh);
     }
 
-    // Mode C decision
-    if (state.last_decision) {
+    // Mode C decision (simulated opponent or classic predictive coach)
+    if (state.coach_policy === "simulated_opponent" && state.latest_opponent_decision) {
+      const od = state.latest_opponent_decision;
+      const tag = od.followed_style ? "按风格" : "变线";
+      $("dec-target").textContent = od.should_hold_fire
+        ? `暂不回球（${od.style_name_zh}）`
+        : `${od.zone_code} ${od.zone_name_zh} · ${od.shot_label_zh} [${od.style_name_zh}/${tag}] (限速 ${od.speed_limit_pct}%)`;
+      $("dec-reason").textContent = od.reason_zh;
+      if (od.timing) {
+        const tm = od.timing;
+        const ok = tm.can_match_real_opponent;
+        const pill = $("dec-timing");
+        pill.className = ok ? "timing-pill" : "timing-pill lag";
+        pill.textContent = `PREPARE ${tm.hw_prep_ms}ms · 延迟击发 ${tm.scheduled_fire_delay_ms}ms · 剩余飞行 ${tm.remaining_flight_ms}ms · ${ok ? "实时跟得上" : `滞后 +${tm.cadence_lag_ms}ms`}`;
+      } else {
+        $("dec-timing").className = "timing-pill";
+        $("dec-timing").textContent = "开球/预备回合";
+      }
+    } else if (state.last_decision) {
       const d = state.last_decision;
       $("dec-target").textContent = `${d.zone_code} ${d.zone_name_zh} · ${d.shot_label_zh} (限速 ${d.speed_limit_pct}%)`;
       $("dec-reason").textContent = d.reason_zh;
+      $("dec-timing").className = "timing-pill";
+      $("dec-timing").textContent = `前馈预偏 lead=${d.lead_time_s}s`;
+    }
+
+    const inc = state.latest_incoming_prediction;
+    if (inc) {
+      $("dec-incoming").textContent =
+        `来球预测 [${inc.stage} · ${inc.frames_used}帧/${inc.observation_window_ms}ms/${inc.observation_mode}]：` +
+        `${inc.upper_zone_code} ${inc.upper_zone_name_zh} · ${inc.incoming_shot_label_zh} (置信度 ${Math.round((inc.confidence || 0) * 100)}%, ±${inc.uncertainty_m}m)`;
     }
 
     // Causal KPIs
@@ -356,14 +463,14 @@
     drawElevation(state);
   }
 
-  // Click court canvas to select 9-grid zone
+  // Click court canvas to select lower-half 9-grid zone
   $("court-canvas").addEventListener("click", (ev) => {
     const rect = ev.target.getBoundingClientRect();
     const cx = ((ev.clientX - rect.left) / rect.width) * ev.target.width;
     const cy = ((ev.clientY - rect.top) / rect.height) * ev.target.height;
     const pad = 22;
     const xMin = -0.35, xMax = COURT_W + 0.35;
-    const yMin = 3.2, yMax = COURT_L + 0.35;
+    const yMin = -0.35, yMax = COURT_L + 0.35;
     const x = xMin + ((cx - pad) / (ev.target.width - pad * 2)) * (xMax - xMin);
     const y = yMin + ((cy - pad) / (ev.target.height - pad * 2)) * (yMax - yMin);
     if (y >= NET_Y && y <= COURT_L && x >= 0 && x <= COURT_W) {
@@ -466,9 +573,31 @@
   $("btn-stop-modeb").onclick = () =>
     apiPost("/api/v1/training/mode", { mode: "mode_b", running: false });
 
-  // Mode C actions
+  // Mode C & Simulated Opponent actions
   $("coach-policy").addEventListener("change", (e) => {
-    apiPost("/api/v1/training/mode", { mode: "mode_c", running: Boolean(latestState?.drill_running), policy: e.target.value });
+    apiPost("/api/v1/training/mode", {
+      mode: "mode_c",
+      running: Boolean(latestState?.drill_running),
+      policy: e.target.value,
+      opponent_style: $("opponent-style").value,
+      style_adherence_pct: Number($("style-adherence-slider").value),
+      min_predict_frames: Number($("min-frames-select").value),
+    });
+  });
+  $("opponent-style").addEventListener("change", (e) => {
+    apiPost("/api/v1/opponent/config", { style_id: e.target.value });
+  });
+  $("style-adherence-slider").addEventListener("input", (e) => {
+    $("style-adherence-val").textContent = `${e.target.value}%`;
+  });
+  $("style-adherence-slider").addEventListener("change", (e) => {
+    apiPost("/api/v1/opponent/config", { style_adherence_pct: Number(e.target.value) });
+  });
+  $("min-frames-select").addEventListener("change", (e) => {
+    apiPost("/api/v1/opponent/config", { min_predict_frames: Number(e.target.value) });
+  });
+  $("sim-cam-mode").addEventListener("change", (e) => {
+    apiPost("/api/v1/simulator/config", { sim_camera_mode: e.target.value });
   });
   $("athlete-profile").addEventListener("change", (e) => {
     apiPost("/api/v1/simulator/config", { athlete_profile: e.target.value });
@@ -478,6 +607,9 @@
       mode: "mode_c",
       running: true,
       policy: $("coach-policy").value,
+      opponent_style: $("opponent-style").value,
+      style_adherence_pct: Number($("style-adherence-slider").value),
+      min_predict_frames: Number($("min-frames-select").value),
       speed_limit_pct: Number($("speed-limit-slider").value),
     });
   $("btn-stop-modec").onclick = () =>

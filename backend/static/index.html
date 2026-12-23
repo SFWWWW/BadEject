@@ -68,6 +68,7 @@
         <span><i class="dot dot-launcher"></i>发球机 (3.05, 4.70)</span>
         <span><i class="dot dot-target"></i>目标九宫格 (点击选点)</span>
         <span><i class="dot dot-land"></i>实模拟落点散布</span>
+        <span><i class="dot dot-incoming"></i>来球少帧预测轨迹</span>
         <span><i class="dot dot-player"></i>球员站位 &amp; 预测向量</span>
       </div>
 
@@ -86,7 +87,7 @@
         <div class="tabs">
           <button class="tab active" data-tab="mode_a">Mode A · 基础与标定</button>
           <button class="tab" data-tab="mode_b">Mode B · RallyPaw 诊断</button>
-          <button class="tab" data-tab="mode_c">Mode C · 实时预判调动</button>
+          <button class="tab" data-tab="mode_c">Mode C · 自由实战与预判</button>
         </div>
 
         <!-- Mode A -->
@@ -167,11 +168,12 @@
 
         <!-- Mode C -->
         <div class="tab-body" id="tab-mode_c">
-          <p class="hint">基于实时视觉站位速度矢量（0.45s 前向预测）与穿戴重心/僵硬指数，采用两阶段 <code>PREPARE → FIRE</code> 前馈预偏实现动态调动。</p>
+          <p class="hint">支持传统预判策略，以及<strong>模拟对手自由对打</strong>：通过机身摄像头仅读取 <strong>3–5 帧</strong> 早锁来球落区（U1–U9），结合风格占比、球员回位速度与硬件延迟预算提前 <code>PREPARE</code> 预偏再 <code>FIRE</code>。</p>
           <div class="form-row">
             <label>预判策略
               <select id="coach-policy">
-                <option value="anti_recovery">反回位调动 (anti_recovery)</option>
+                <option value="simulated_opponent">模拟对手自由对打 (simulated_opponent)</option>
+                <option value="anti_recovery" selected>反回位调动 (anti_recovery)</option>
                 <option value="weakness_attack">弱点定向压制 (weakness_attack)</option>
                 <option value="corrective_feed">纠错舒适喂球 (corrective_feed)</option>
               </select>
@@ -184,9 +186,50 @@
               </select>
             </label>
           </div>
+
+          <div class="opponent-box">
+            <div class="opponent-head">
+              <strong>模拟对手风格与机身少帧预测</strong>
+              <span>风格占比 <strong id="style-adherence-val">75%</strong></span>
+            </div>
+            <div class="form-row">
+              <label>对手球风
+                <select id="opponent-style">
+                  <option value="balanced">全能均衡型</option>
+                  <option value="aggressive_attacker">进攻压迫型</option>
+                  <option value="defensive_puller">四方球拉吊消耗型</option>
+                  <option value="net_trickster">网前控球/变速型</option>
+                  <option value="backhand_hunter">反手弱点压制型</option>
+                </select>
+              </label>
+              <label>风格遵循比例 (0–100%)
+                <div class="range-inline">
+                  <input type="range" id="style-adherence-slider" min="0" max="100" step="5" value="75" />
+                </div>
+              </label>
+            </div>
+            <div class="form-row">
+              <label>预测最少帧数 (30 FPS)
+                <select id="min-frames-select">
+                  <option value="3" selected>3 帧（≈67 ms 极速早锁）</option>
+                  <option value="4">4 帧（≈100 ms 均衡）</option>
+                  <option value="5">5 帧（≈133 ms 高稳）</option>
+                </select>
+              </label>
+              <label>仿真摄像头输入
+                <select id="sim-cam-mode">
+                  <option value="monocular_px" selected>机身单目像素 (u, v)</option>
+                  <option value="3d">空间三维坐标 (x, y, z)</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
           <div class="decision-card" id="decision-card">
             <div>下一拍决策：<strong id="dec-target">--</strong></div>
-            <div id="dec-reason">等待启动 Mode C 实时闭环...</div>
+            <div class="dec-sub" id="dec-reason">等待启动 Mode C 实时闭环...</div>
+            <div class="dec-sub" id="dec-incoming">来球预测：等待玩家回球观测帧...</div>
+            <div class="timing-pill" id="dec-timing">硬件时序预算：--</div>
           </div>
           <div class="btn-row">
             <button class="btn btn-accent" id="btn-start-modec">启动 Mode C 实时闭环</button>

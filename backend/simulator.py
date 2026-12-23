@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import math
 import random
 import time
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from .badbus import (
     DeviceType,
@@ -41,6 +42,12 @@ from .config import (
     RPM_RAMP_PER_SEC,
     WATCHDOG_TIMEOUT_MS,
 )
+from .incoming_predictor import (
+    BodyCameraModel,
+    _propagate_to_times,
+    simulate_incoming_trajectory,
+    upper_zone_info,
+)
 
 
 class _SimProtocol(asyncio.DatagramProtocol):
@@ -62,6 +69,7 @@ class BadEjectHardwareSimulator:
         watchdog_timeout_s: float = WATCHDOG_TIMEOUT_MS / 1000.0,
         on_vision_pose: Optional[Callable[[Dict[str, object]], None]] = None,
         on_simulated_landing: Optional[Callable[[Dict[str, object]], None]] = None,
+        on_incoming_shuttle_frame: Optional[Callable[[Dict[str, object]], None]] = None,
     ) -> None:
         self.target_host = target_host
         self.target_port = target_port
@@ -69,16 +77,20 @@ class BadEjectHardwareSimulator:
         self.watchdog_timeout_s = watchdog_timeout_s
         self.on_vision_pose = on_vision_pose
         self.on_simulated_landing = on_simulated_landing
+        self.on_incoming_shuttle_frame = on_incoming_shuttle_frame
 
         # Simulator toggles
         self.running: bool = True
         self.enable_wearables: bool = True
         self.enable_vision_sim: bool = True
+        self.enable_return_rally_sim: bool = True
+        self.sim_camera_mode: str = "monocular_px"  # monocular_px | 3d
         self.athlete_profile: str = "novice_stiff"  # novice_stiff | varsity_agile | fatigued_player
         self.inject_hw_estop: bool = False
         self.inject_heartbeat_loss: bool = False
         self.inject_jam: bool = False
         self.inject_proximity_person: bool = False
+        self._body_camera = BodyCameraModel()
 
         # Internal ejector hardware state
         self.state: EjectorState = EjectorState.DISARMED
@@ -121,6 +133,8 @@ class BadEjectHardwareSimulator:
         self._pending_split_time_s: Optional[float] = None
         self._stroke_pulse_until_s: float = 0.0
         self._split_pulse_until_s: float = 0.0
+        self._incoming_frame_queue: Deque[Tuple[float, Dict[str, object]]] = deque()
+        self._return_seq: int = 0
 
     def _next_seq(self, attr: str) -> int:
         val = (getattr(self, attr) + 1) & 0xFFFFFFFF
@@ -159,6 +173,8 @@ class BadEjectHardwareSimulator:
             "running",
             "enable_wearables",
             "enable_vision_sim",
+            "enable_return_rally_sim",
+            "sim_camera_mode",
             "athlete_profile",
             "inject_hw_estop",
             "inject_heartbeat_loss",
@@ -166,6 +182,8 @@ class BadEjectHardwareSimulator:
             "inject_proximity_person",
         ):
             if k in kwargs and kwargs[k] is not None:
+                if k == "sim_camera_mode" and kwargs[k] not in ("monocular_px", "3d"):
+                    continue
                 setattr(self, k, kwargs[k])
 
         if self.inject_hw_estop and self.state != EjectorState.FAULT_ESTOP:
@@ -191,6 +209,8 @@ class BadEjectHardwareSimulator:
             "running": self.running,
             "enable_wearables": self.enable_wearables,
             "enable_vision_sim": self.enable_vision_sim,
+            "enable_return_rally_sim": self.enable_return_rally_sim,
+            "sim_camera_mode": self.sim_camera_mode,
             "athlete_profile": self.athlete_profile,
             "inject_hw_estop": self.inject_hw_estop,
             "inject_heartbeat_loss": self.inject_heartbeat_loss,
@@ -418,6 +438,11 @@ class BadEjectHardwareSimulator:
         if self._pending_stroke_time_s is not None and now_s >= self._pending_stroke_time_s:
             self._pending_stroke_time_s = None
             self._stroke_pulse_until_s = now_s + 0.14
+            if self.enable_return_rally_sim and self.on_incoming_shuttle_frame is not None:
+                self._queue_return_shuttle(now_s)
+            # Immediately initiate recovery toward base center for realistic anti-recovery prediction
+            self._goal_x = COURT_WIDTH_M * 0.5
+            self._goal_y = 10.2
 
     def _emit_telemetry(self, now_s: float) -> None:
         flags = 0
@@ -535,15 +560,100 @@ class BadEjectHardwareSimulator:
             self._transport.close()
             self._transport = None
 
+    def _queue_return_shuttle(self, now_s: float) -> None:
+        """Synthesize 6 body-camera frames (30 FPS) of a trainee return shuttle."""
+        p0 = (
+            max(0.45, min(COURT_WIDTH_M - 0.45, self._px)),
+            max(NET_Y_M + 0.55, min(COURT_LENGTH_M - 0.35, self._py)),
+            1.15 if self._py < NET_Y_M + 2.2 else (1.55 if self._py < NET_Y_M + 4.4 else 2.05),
+        )
+        # Select plausible target upper zone based on court depth
+        if p0[1] < NET_Y_M + 2.2:
+            target_zid = random.choice([1, 2, 3, 7, 9])
+            v_candidates = (11.0, 14.0, 21.0, 26.0)
+            p_candidates = (22.0, 32.0, 42.0)
+        elif p0[1] < NET_Y_M + 4.4:
+            target_zid = random.choice([4, 5, 6, 7, 9, 1, 3])
+            v_candidates = (14.0, 19.0, 24.0, 29.0)
+            p_candidates = (12.0, 22.0, 32.0)
+        else:
+            target_zid = random.choice([7, 8, 9, 1, 3, 5])
+            v_candidates = (18.0, 24.0, 29.0, 34.0)
+            p_candidates = (18.0, 28.0, 38.0)
+
+        tz = upper_zone_info(target_zid)
+        tx = float(tz["target_x"]) + random.gauss(0.0, 0.25)
+        ty = float(tz["target_y"]) + random.gauss(0.0, 0.25)
+        yaw = math.atan2(tx - p0[0], max(0.5, p0[1] - ty))
+
+        best_v0: Optional[Tuple[float, float, float]] = None
+        best_cost = float("inf")
+        for vm in v_candidates:
+            for p_deg in p_candidates:
+                pr = math.radians(p_deg)
+                vh = vm * math.cos(pr)
+                v0 = (vh * math.sin(yaw), -vh * math.cos(yaw), vm * math.sin(pr))
+                tr = simulate_incoming_trajectory(p0, v0, include_points=False)
+                err = math.hypot(tr.landing_x - tx, tr.landing_y - ty)
+                net_pen = 0.0 if tr.clears_net else 5.0
+                cost = err + net_pen
+                if cost < best_cost:
+                    best_cost = cost
+                    best_v0 = v0
+
+        if best_v0 is None:
+            return
+
+        self._return_seq += 1
+        rel_times = [k / 30.0 for k in range(6)]
+        pts = _propagate_to_times(p0, best_v0, rel_times)
+        base_t = time.monotonic()
+        self._incoming_frame_queue.clear()
+        for k, (rt, pt) in enumerate(zip(rel_times, pts)):
+            frame: Dict[str, object] = {
+                "t_s": round(base_t + rt, 4),
+                "reset": (k == 0),
+                "player_x": round(self._px, 3),
+                "player_y": round(self._py, 3),
+                "vx": round(self._vx, 3),
+                "vy": round(self._vy, 3),
+                "rally_return_seq": self._return_seq,
+            }
+            if self.sim_camera_mode == "3d":
+                frame["x"] = round(pt[0] + random.gauss(0.0, 0.015), 3)
+                frame["y"] = round(pt[1] + random.gauss(0.0, 0.015), 3)
+                frame["z"] = round(max(0.2, pt[2] + random.gauss(0.0, 0.015)), 3)
+            else:
+                proj = self._body_camera.project_3d_to_px(pt[0], pt[1], pt[2])
+                if proj is None:
+                    continue
+                frame["u_px"] = round(proj[0] + random.gauss(0.0, 1.2), 1)
+                frame["v_px"] = round(proj[1] + random.gauss(0.0, 1.2), 1)
+            self._incoming_frame_queue.append((now_s + rt, frame))
+
+    def _drain_incoming_frames(self, now_s: float) -> None:
+        if self.on_incoming_shuttle_frame is None:
+            return
+        while self._incoming_frame_queue and self._incoming_frame_queue[0][0] <= now_s:
+            _, frame = self._incoming_frame_queue.popleft()
+            self.on_incoming_shuttle_frame(frame)
+
     async def _run_loop(self) -> None:
-        dt = 0.05  # 20 Hz simulation tick
-        tick = 0
+        dt = 1.0 / 30.0  # 30 Hz base loop for native camera timing
+        last_tel_s = 0.0
+        last_wear_s = 0.0
+        prev_s = time.monotonic()
         try:
             while True:
                 now_s = time.monotonic()
+                step_dt = max(0.005, min(0.08, now_s - prev_s))
+                prev_s = now_s
                 if self.running:
-                    self._step_physics(dt, now_s)
-                    self._emit_telemetry(now_s)
+                    self._step_physics(step_dt, now_s)
+                    self._drain_incoming_frames(now_s)
+                    if (now_s - last_tel_s) >= 0.048:  # ~20 Hz
+                        last_tel_s = now_s
+                        self._emit_telemetry(now_s)
                     if (now_s - self._last_sync_s) >= 2.0:
                         self._last_sync_s = now_s
                         off_u = self._clock_offset_us & 0xFFFFFFFFFFFFFFFF
@@ -558,11 +668,12 @@ class BadEjectHardwareSimulator:
                             t3_host_tx_us=self._rtt_us,
                         )
                         self._send(pkt)
-                    if self.enable_wearables and (tick % 2 == 0):
-                        self._emit_wearables(now_s)
-                    if self.enable_vision_sim and (tick % 2 == 0):
-                        self._emit_vision_pose(now_s)
-                    tick += 1
+                    if (now_s - last_wear_s) >= 0.098:  # ~10 Hz
+                        last_wear_s = now_s
+                        if self.enable_wearables:
+                            self._emit_wearables(now_s)
+                        if self.enable_vision_sim:
+                            self._emit_vision_pose(now_s)
                 await asyncio.sleep(dt)
         except asyncio.CancelledError:
             return

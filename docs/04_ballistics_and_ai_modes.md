@@ -51,3 +51,39 @@ $$\frac{d\mathbf{p}}{dt} = \mathbf{v}, \qquad \frac{d\mathbf{v}}{dt} = (0, 0, -g
    - **`weakness_attack`（弱点打击）**：优先压制历史/实时薄弱区（如反手后场 `Z7` 或右前网前 `Z3`）；
    - **`corrective_feed`（动作纠错喂球）**：检测到肘角偏小/握拍僵硬/后跟偏重时，自动降低球速并喂送舒适击球点配合语音提示纠错；
 3. 拍间提前下发 **`EJECTOR_CMD_PREPARE (0x31)`** 预偏云台并预热摩擦轮，待到达击发窗口立即下发 **`EJECTOR_CMD_FIRE (0x32)`**，显著压缩体感响应延迟。
+
+---
+
+## 四、自由训练模拟对手模式与机身少帧预测（`simulated_opponent`）
+
+> 对应实现：[backend/incoming_predictor.py](../backend/incoming_predictor.py) · [backend/opponent_engine.py](../backend/opponent_engine.py)
+
+为尽可能还原真实有对手对打节奏，Mode C 新增 `policy="simulated_opponent"`，将“球员来球少帧早预测 → 对手球风混合决策 → 硬件延迟前馈调度”串联成闭环：
+
+### 4.1 机身摄像头少帧早锁预测（`FewFrameShuttlePredictor`）
+- **对称对手半场九宫格（`U1–U9`）**：与下半场 `Z1–Z9` 镜像对齐（`y ∈ [0, 6.70] m`，行按距网 `<2.20 / 2.20..4.60 / ≥4.60 m` 划分，列按左/中/右三分场地）。
+- **纯标准库 RK4 + Levenberg–Marquardt 拟合**：仅需 **3–5 帧（30 FPS 下约 67–133 ms）** 即可完成初速与落点锁定（`early_lock` / `refined`）：
+  - **3D 观测模式（`x, y, z`）**：先用二次空气阻力解析反演速度初值，再做 6 轮阻尼高斯–牛顿迭代；
+  - **机身单目像素模式（`u_px, v_px`）**：经机身前向针孔模型 `BodyCameraModel` 投射射线，结合球员击球纵深先验 `player_y_hint` 与多起点初速搜索（`-10 / -17 / -25 / -34 m/s`）最小化像素重投影误差；
+  - 输出预测落点、对手可击球拦截点 `(strike_x, strike_y, strike_z, strike_t_s)`、`U1–U9` 高斯概率分布及来球分类（`tight_net` / `short_loose` / `flat_drive` / `deep_clear` / `drop_push` / `out_or_net`）。
+
+### 4.2 预设对手风格与遵循比例混合采样（`SimulatedOpponentEngine`）
+内置 5 种典型球风画像（`OPPONENT_STYLES`）：
+- `balanced`（全能均衡型）
+- `aggressive_attacker`（进攻压迫型）
+- `defensive_puller`（四方球拉吊消耗型）
+- `net_trickster`（网前控球/变速型）
+- `backhand_hunter`（反手弱点压制型）
+
+每次决策按以下四层联合打分：
+1. **物理可行回球矩阵**：例如来球为贴网小球（`tight_net`）时仅允许放网/挑球/高远，严禁不合理的下压平抽；
+2. **阻尼回位外推与空当/反回位评分**：依据球员当前位置与速度 `(vx, vy)` 在阻尼时间 `tau_eff = tau * exp(-0.45 * tau)` 外推对方击球瞬间站位，奖励拉开空当与反向牵制并惩罚连续同区重复；
+3. **风格遵循百分比（`style_adherence_pct ∈ [0, 100]`）**：以该概率从风格效用 Softmax 分布 `P_style` 采样，否则从弱化风格偏置的变线分布 `P_variation` 采样，既体现球风又保留真实对抗的随机变化；
+4. **穿戴护栏**：融合 `BadArm`（疲劳 `MDF drop >= 15%` 限速 `<= 68%`、僵硬 `CCI >= 0.50` 限速 `<= 75%`）与 `BadStep`（后跟重心/外翻预警）进行自动降速保护。
+
+### 4.3 硬件延迟预算与两阶段前馈对齐（`TimingBudget`）
+结合实机云台角速度（`180°/s`）、摩擦轮升速斜率（`18,000 RPM/s`）与分球下落延迟（`180 ms`）：
+- 在第 3 帧 `early_lock` 瞬间**立即**下发 `PREPARE (0x31)` 让舵机与双轮与来球飞行并行预偏；
+- 计算 `ideal_fire_delay_ms = max(0, remaining_flight_ms - feeder_drop_ms)` 与 `scheduled_fire_delay_ms = max(hw_prep_ms, ideal_fire_delay_ms)`，并标记 `can_match_real_opponent`（`cadence_lag_ms <= 60 ms`）；
+- 若预测出界或下网则自动取消击发并重开回合；若第 4 帧 `refined` 发生落区切换且距击发 `> 150 ms`，支持动态微调重发 `PREPARE`。
+

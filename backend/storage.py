@@ -46,6 +46,7 @@ class SessionRecorder:
             "insole_left": 0,
             "insole_right": 0,
             "vision_pose": 0,
+            "incoming_predictions": 0,
             "causal_chain": 0,
         }
 
@@ -131,6 +132,9 @@ class SessionRecorder:
 
     def append_vision_pose(self, pose: Dict[str, Any]) -> None:
         self._emit("vision_pose", "/vision/pose", pose)
+
+    def append_incoming_prediction(self, pred: Dict[str, Any]) -> None:
+        self._emit("incoming_predictions", "/vision/incoming_prediction", pred)
 
     def append_causal_chain(self, chain: Dict[str, Any]) -> None:
         self._emit("causal_chain", "/analysis/causal_chain", chain)

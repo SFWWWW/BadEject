@@ -15,6 +15,7 @@ import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
+import time
 from typing import Any, Deque, Dict, List, Optional, Set
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -66,6 +67,17 @@ from .config import (
     UDP_PORT,
     WATCHDOG_TIMEOUT_MS,
 )
+from .incoming_predictor import (
+    FewFrameShuttlePredictor,
+    ShuttleFrameObservation,
+    UPPER_GRID_ZONES,
+)
+from .opponent_engine import (
+    OPPONENT_STYLES,
+    OpponentDecision,
+    SimulatedOpponentEngine,
+    compute_timing_budget,
+)
 from .simulator import BadEjectHardwareSimulator
 from .storage import HAS_H5PY, SessionRecorder
 
@@ -101,7 +113,18 @@ class TrainingModeRequest(BaseModel):
     running: bool = False
     preset_id: Optional[str] = None
     policy: Optional[str] = None
+    opponent_style: Optional[str] = None
+    style_adherence_pct: Optional[int] = Field(default=None, ge=0, le=100)
+    min_predict_frames: Optional[int] = Field(default=None, ge=3, le=8)
     speed_limit_pct: Optional[int] = Field(default=None, ge=MIN_SPEED_LIMIT_PCT, le=MAX_SPEED_LIMIT_PCT)
+
+
+class OpponentConfigRequest(BaseModel):
+    style_id: Optional[str] = None
+    style_adherence_pct: Optional[int] = Field(default=None, ge=0, le=100)
+    min_predict_frames: Optional[int] = Field(default=None, ge=3, le=8)
+    camera_fps: Optional[int] = Field(default=None, ge=15, le=120)
+    pause_on_fault: Optional[bool] = None
 
 
 class RallyPawImportRequest(BaseModel):
@@ -122,10 +145,27 @@ class VisionFrameRequest(BaseModel):
     stroke_event: bool = False
 
 
+class ShuttleFrameRequest(BaseModel):
+    t_s: Optional[float] = None
+    x: Optional[float] = None
+    y: Optional[float] = None
+    z: Optional[float] = None
+    u_px: Optional[float] = None
+    v_px: Optional[float] = None
+    player_x: Optional[float] = None
+    player_y: Optional[float] = None
+    vx: float = 0.0
+    vy: float = 0.0
+    reset: bool = False
+    frames: Optional[List[Dict[str, Any]]] = None
+
+
 class SimulatorConfigRequest(BaseModel):
     running: Optional[bool] = None
     enable_wearables: Optional[bool] = None
     enable_vision_sim: Optional[bool] = None
+    enable_return_rally_sim: Optional[bool] = None
+    sim_camera_mode: Optional[str] = Field(default=None, pattern=r"^(monocular_px|3d)$")
     athlete_profile: Optional[str] = None
     inject_hw_estop: Optional[bool] = None
     inject_heartbeat_loss: Optional[bool] = None
@@ -165,6 +205,8 @@ class BadEjectRuntime:
         self.lut = CalibrationLUT(persist_path=self.recordings_dir / "calibration_lut.json")
         self.planner = LocalRuleAIPlanner()
         self.coach = PredictiveCoachEngine()
+        self.incoming_predictor = FewFrameShuttlePredictor(min_frames=3)
+        self.opponent = SimulatedOpponentEngine()
         self.recorder = SessionRecorder(base_dir=self.recordings_dir)
 
         self.latest_telemetry: Optional[EjectorTelemetry] = None
@@ -174,6 +216,8 @@ class BadEjectRuntime:
         self.recent_shots: Deque[Dict[str, object]] = deque(maxlen=30)
         self.recent_landings: Deque[Dict[str, object]] = deque(maxlen=40)
         self.latest_pose: Optional[Dict[str, object]] = None
+        self.latest_incoming_prediction: Optional[Dict[str, Any]] = None
+        self.latest_opponent_decision: Optional[Dict[str, Any]] = None
         self.latest_cue_zh: str = "系统就绪，请先点击【解锁上膛】"
 
         # Wearable summaries (updated live from BadArm & BadStep UDP streams)
@@ -194,6 +238,15 @@ class BadEjectRuntime:
         self._pending_chain: Optional[Dict[str, Any]] = None
         self.recent_chains: Deque[Dict[str, Any]] = deque(maxlen=15)
 
+        # Simulated opponent rally scheduling state
+        self._scheduled_rally_fire_task: Optional[asyncio.Task[None]] = None
+        self._scheduled_fire_at_s: float = 0.0
+        self._last_rally_activity_s: float = 0.0
+        self._rally_return_seq: int = 0
+        self._locked_rally_seq: int = -1
+        self._locked_upper_zone_id: int = -1
+        self._refined_rally_seq: int = -1
+
         self.ws_clients: Set[WebSocket] = set()
         self.udp_server = BadBusUDPServer(
             host=udp_host,
@@ -210,6 +263,7 @@ class BadEjectRuntime:
             watchdog_timeout_s=watchdog_timeout_s,
             on_vision_pose=self._handle_vision_dict,
             on_simulated_landing=self._handle_sim_landing,
+            on_incoming_shuttle_frame=self._handle_incoming_shuttle_frame,
         )
 
         self._broadcast_task: Optional[asyncio.Task[None]] = None
@@ -243,12 +297,15 @@ class BadEjectRuntime:
             }
         elif ev.event_code == EjectorEventCode.WATCHDOG_TIMEOUT:
             self.drill_running = False
+            self._cancel_scheduled_rally_fire()
             self.latest_cue_zh = "警告：通信心跳超时 1.5s，已自动停轮急停锁定！"
         elif ev.event_code == EjectorEventCode.ESTOP_TRIGGERED:
             self.drill_running = False
+            self._cancel_scheduled_rally_fire()
             self.latest_cue_zh = "已触发急停锁定，请确认现场安全后再复位。"
         elif ev.event_code == EjectorEventCode.JAM_DETECTED:
             self.drill_running = False
+            self._cancel_scheduled_rally_fire()
             self.latest_cue_zh = "二期模拟防卡告警：重试 2 次未检测到过球，已自动停机。"
         elif ev.event_code == EjectorEventCode.PROXIMITY_PAUSE:
             self.latest_cue_zh = "二期近距保护：检测到前方 1.5m 内有人员，已暂停发球。"
@@ -332,6 +389,189 @@ class BadEjectRuntime:
             }
         )
 
+    def _cancel_scheduled_rally_fire(self) -> None:
+        if self._scheduled_rally_fire_task is not None and not self._scheduled_rally_fire_task.done():
+            self._scheduled_rally_fire_task.cancel()
+        self._scheduled_rally_fire_task = None
+        self._scheduled_fire_at_s = 0.0
+
+    def _solve_opponent_solution(self, dec: OpponentDecision, pred_dict: Optional[Dict[str, Any]] = None) -> LaunchSolution:
+        tx, ty = zone_id_to_xy(dec.zone_id)
+        eff_limit = min(self.speed_limit_pct, dec.speed_limit_pct)
+        sol = solve_launch_command(tx, ty, dec.shot_type, DEFAULT_LAUNCHER_XYZ, eff_limit, self.lut)
+        if pred_dict is not None and self.incoming_predictor.last_prediction is not None:
+            tel = self.latest_telemetry
+            cur_p = tel.pitch_deg if tel else 15.0
+            cur_y = tel.yaw_deg if tel else 0.0
+            cur_rl = float(tel.rpm_l) if tel else 0.0
+            cur_rr = float(tel.rpm_r) if tel else 0.0
+            dec.timing = compute_timing_budget(
+                self.incoming_predictor.last_prediction,
+                sol,
+                cur_pitch_deg=cur_p,
+                cur_yaw_deg=cur_y,
+                cur_rpm_l=cur_rl,
+                cur_rpm_r=cur_rr,
+            )
+        return sol
+
+    async def _run_scheduled_rally_fire(self, delay_s: float, sol: LaunchSolution, speed_limit_pct: int) -> None:
+        try:
+            await asyncio.sleep(max(0.0, delay_s))
+            if not (self.drill_running and self.active_mode == "mode_c" and self.coach.policy == "simulated_opponent"):
+                return
+            if self.latest_telemetry is None or self.latest_telemetry.state not in (
+                EjectorState.IDLE_ARMED,
+                EjectorState.PREPARING,
+            ):
+                return
+            self._dispatch_fire(sol, mode_int=2, speed_limit_pct=speed_limit_pct)
+            self._last_rally_activity_s = time.monotonic()
+        except asyncio.CancelledError:
+            return
+        finally:
+            self._scheduled_rally_fire_task = None
+            self._scheduled_fire_at_s = 0.0
+
+    def _handle_incoming_shuttle_frame(
+        self,
+        frame_dict: Dict[str, Any],
+        compute_decision_always: bool = False,
+    ) -> Dict[str, Any]:
+        """Ingest one body-camera shuttle observation, predict early, and drive Mode C opponent returns."""
+        if frame_dict.get("reset"):
+            self.incoming_predictor.reset()
+            self._rally_return_seq += 1
+        elif "rally_return_seq" in frame_dict:
+            seq = int(frame_dict["rally_return_seq"])
+            if seq != self._rally_return_seq:
+                self._rally_return_seq = seq
+                self.incoming_predictor.reset()
+
+        px_hint: Optional[float] = None
+        py_hint: Optional[float] = None
+        if frame_dict.get("player_x") is not None and frame_dict.get("player_y") is not None:
+            px_hint = float(frame_dict["player_x"])
+            py_hint = float(frame_dict["player_y"])
+            self._handle_vision_dict(
+                {
+                    "timestamp_us": int(frame_dict.get("timestamp_us") or now_us()),
+                    "player_x": px_hint,
+                    "player_y": py_hint,
+                    "vx": float(frame_dict.get("vx", 0.0)),
+                    "vy": float(frame_dict.get("vy", 0.0)),
+                    "elbow_deg": frame_dict.get("elbow_deg"),
+                    "preparation_ready": bool(frame_dict.get("preparation_ready", True)),
+                    "stroke_event": bool(frame_dict.get("stroke_event", False)),
+                }
+            )
+        elif self.coach.last_pose is not None:
+            px_hint = self.coach.last_pose.player_x
+            py_hint = self.coach.last_pose.player_y
+
+        t_s = float(frame_dict["t_s"]) if frame_dict.get("t_s") is not None else time.monotonic()
+        obs = ShuttleFrameObservation(
+            t_s=t_s,
+            x=float(frame_dict["x"]) if frame_dict.get("x") is not None else None,
+            y=float(frame_dict["y"]) if frame_dict.get("y") is not None else None,
+            z=float(frame_dict["z"]) if frame_dict.get("z") is not None else None,
+            u_px=float(frame_dict["u_px"]) if frame_dict.get("u_px") is not None else None,
+            v_px=float(frame_dict["v_px"]) if frame_dict.get("v_px") is not None else None,
+            player_x_hint=px_hint,
+            player_y_hint=py_hint,
+        )
+        pred = self.incoming_predictor.add_observation(obs)
+        pred_dict = pred.to_dict()
+        self.latest_incoming_prediction = pred_dict
+        self.recorder.append_incoming_prediction(pred_dict)
+
+        result: Dict[str, Any] = {"prediction": pred_dict, "decision": None, "solution": None}
+        if pred.stage == "collecting":
+            return result
+
+        live_opponent = (
+            self.active_mode == "mode_c"
+            and self.coach.policy == "simulated_opponent"
+            and self.drill_running
+            and self.latest_telemetry is not None
+            and self.latest_telemetry.state in (EjectorState.IDLE_ARMED, EjectorState.PREPARING)
+        )
+
+        seq = self._rally_return_seq
+        now_s = time.monotonic()
+        should_lock = (seq != self._locked_rally_seq)
+        can_refine = (
+            seq == self._locked_rally_seq
+            and seq != self._refined_rally_seq
+            and pred.stage == "refined"
+            and pred.upper_zone_id != self._locked_upper_zone_id
+            and self._scheduled_rally_fire_task is not None
+            and (self._scheduled_fire_at_s - now_s) > 0.15
+        )
+
+        if not live_opponent and not compute_decision_always:
+            return result
+
+        if compute_decision_always and not live_opponent:
+            dec = self.opponent.decide_return(
+                prediction=pred,
+                player_pose=self.coach.last_pose,
+                base_speed_limit_pct=self.speed_limit_pct,
+                step_state=self.step_summary,
+                arm_state=self.arm_summary,
+            )
+            sol = self._solve_opponent_solution(dec, pred_dict)
+            self.latest_opponent_decision = dec.to_dict()
+            self.latest_solution = sol
+            self.latest_cue_zh = dec.cue_zh
+            result["decision"] = dec.to_dict()
+            result["solution"] = sol.to_dict()
+            return result
+
+        if should_lock or can_refine:
+            dec = self.opponent.decide_return(
+                prediction=pred,
+                player_pose=self.coach.last_pose,
+                base_speed_limit_pct=self.speed_limit_pct,
+                step_state=self.step_summary,
+                arm_state=self.arm_summary,
+            )
+            sol = self._solve_opponent_solution(dec, pred_dict)
+            self._locked_rally_seq = seq
+            self._locked_upper_zone_id = pred.upper_zone_id
+            if can_refine:
+                self._refined_rally_seq = seq
+            self._last_rally_activity_s = now_s
+
+            self.latest_opponent_decision = dec.to_dict()
+            self.latest_cue_zh = dec.cue_zh
+            self.recorder.append_ai_decision({"type": "opponent_return", **dec.to_dict()})
+
+            if dec.should_hold_fire:
+                self._cancel_scheduled_rally_fire()
+                self._last_rally_activity_s = now_s - 1.6  # restart new rally soon
+            else:
+                self.latest_solution = sol
+                delay_ms = dec.timing.scheduled_fire_delay_ms if dec.timing else 400.0
+                slew_ms = int(min(1200.0, max(120.0, delay_ms)))
+                self.udp_server.send_prepare(
+                    self._next_cmd_id(),
+                    sol.cmd_rpm_l,
+                    sol.cmd_rpm_r,
+                    sol.cmd_pitch_deg,
+                    sol.cmd_yaw_deg,
+                    slew_ms=slew_ms,
+                )
+                self._cancel_scheduled_rally_fire()
+                self._scheduled_fire_at_s = now_s + delay_ms / 1000.0
+                self._scheduled_rally_fire_task = asyncio.create_task(
+                    self._run_scheduled_rally_fire(delay_ms / 1000.0, sol, dec.speed_limit_pct),
+                    name="badeject_rally_fire",
+                )
+            result["decision"] = dec.to_dict()
+            result["solution"] = sol.to_dict()
+        return result
+
     # ---- Lifecycle ----
     async def start(self) -> None:
         bound_port = await self.udp_server.start()
@@ -343,6 +583,7 @@ class BadEjectRuntime:
         self._drill_task = asyncio.create_task(self._drill_scheduler_loop(), name="badeject_drill_loop")
 
     async def stop(self) -> None:
+        self._cancel_scheduled_rally_fire()
         for t in (self._drill_task, self._heartbeat_task, self._broadcast_task):
             if t is not None and not t.done():
                 t.cancel()
@@ -377,7 +618,31 @@ class BadEjectRuntime:
                     await asyncio.sleep(0.2)
                     continue
 
-                if self.active_mode == "mode_c":
+                if self.active_mode == "mode_c" and self.coach.policy == "simulated_opponent":
+                    now_s = time.monotonic()
+                    busy = self._scheduled_rally_fire_task is not None and not self._scheduled_rally_fire_task.done()
+                    if not busy and (now_s - self._last_rally_activity_s) >= 3.2:
+                        dec = self.opponent.decide_rally_starter(
+                            player_pose=self.coach.last_pose,
+                            base_speed_limit_pct=self.speed_limit_pct,
+                            step_state=self.step_summary,
+                            arm_state=self.arm_summary,
+                        )
+                        sol = self._solve_opponent_solution(dec)
+                        self.latest_opponent_decision = dec.to_dict()
+                        self.latest_solution = sol
+                        self.latest_cue_zh = dec.cue_zh
+                        self.recorder.append_ai_decision({"type": "opponent_starter", **dec.to_dict()})
+                        self.udp_server.send_prepare(
+                            self._next_cmd_id(), sol.cmd_rpm_l, sol.cmd_rpm_r, sol.cmd_pitch_deg, sol.cmd_yaw_deg, slew_ms=360
+                        )
+                        await asyncio.sleep(0.38)
+                        if not (self.drill_running and self.active_mode == "mode_c" and self.coach.policy == "simulated_opponent"):
+                            continue
+                        self._dispatch_fire(sol, mode_int=2, speed_limit_pct=dec.speed_limit_pct)
+                        self._last_rally_activity_s = time.monotonic()
+                    await asyncio.sleep(0.12)
+                elif self.active_mode == "mode_c":
                     dec = self.coach.decide_next(
                         base_speed_limit_pct=self.speed_limit_pct,
                         step_state=self.step_summary,
@@ -482,6 +747,9 @@ class BadEjectRuntime:
             "latest_pose": self.latest_pose,
             "coach_policy": self.coach.policy,
             "last_decision": self.coach.last_decision.to_dict() if self.coach.last_decision else None,
+            "opponent_config": self.opponent.config_dict(),
+            "latest_incoming_prediction": self.latest_incoming_prediction,
+            "latest_opponent_decision": self.latest_opponent_decision,
             "latest_cue_zh": self.latest_cue_zh,
             "arm_summary": dict(self.arm_summary),
             "step_summary": dict(self.step_summary),
@@ -495,6 +763,7 @@ class BadEjectRuntime:
                 "net_height_m": NET_HEIGHT_M,
                 "launcher_xyz": list(DEFAULT_LAUNCHER_XYZ),
                 "zones": NINE_GRID_ZONES,
+                "upper_zones": UPPER_GRID_ZONES,
             },
         }
 
@@ -592,6 +861,7 @@ def create_app(
     @api.post("/api/v1/ejector/disarm")
     async def ejector_disarm() -> Dict[str, object]:
         runtime.drill_running = False
+        runtime._cancel_scheduled_rally_fire()
         sent = runtime.udp_server.send_estop(EstopAction.DISARM, reason_code=0)
         runtime.latest_cue_zh = "已安全解除武装并停轮。"
         return {"ok": sent, "action": "DISARM"}
@@ -599,6 +869,7 @@ def create_app(
     @api.post("/api/v1/ejector/estop")
     async def ejector_estop(req: EstopRequest = EstopRequest()) -> Dict[str, object]:
         runtime.drill_running = False
+        runtime._cancel_scheduled_rally_fire()
         sent = runtime.udp_server.send_estop(EstopAction.ESTOP, reason_code=req.reason_code)
         runtime.latest_cue_zh = "急停指令已下发！"
         return {"ok": sent, "action": "ESTOP"}
@@ -657,26 +928,69 @@ def create_app(
             "presets": {k: v.to_dict() for k, v in PRESET_DRILLS.items()},
             "rallypaw_samples": list(SAMPLE_RALLYPAW_PROFILES.keys()),
             "zones": NINE_GRID_ZONES,
+            "upper_zones": UPPER_GRID_ZONES,
         }
+
+    @api.get("/api/v1/opponent/styles")
+    async def get_opponent_styles() -> Dict[str, object]:
+        return {
+            "styles": [
+                {
+                    "style_id": st["style_id"],
+                    "name_zh": st["name_zh"],
+                    "description_zh": st["description_zh"],
+                    "tempo_factor": st["tempo_factor"],
+                    "speed_scale": st["speed_scale"],
+                    "signature_zones": st["signature_zones"],
+                }
+                for st in OPPONENT_STYLES.values()
+            ],
+            "active_config": runtime.opponent.config_dict(),
+        }
+
+    @api.post("/api/v1/opponent/config")
+    async def set_opponent_config(req: OpponentConfigRequest) -> Dict[str, object]:
+        if req.style_id is not None and req.style_id not in OPPONENT_STYLES:
+            raise HTTPException(status_code=404, detail=f"Unknown style_id: {req.style_id}")
+        cfg = runtime.opponent.update_config(**req.model_dump())
+        if req.min_predict_frames is not None:
+            runtime.incoming_predictor.set_min_frames(req.min_predict_frames)
+        return {"opponent_config": cfg}
 
     @api.post("/api/v1/training/mode")
     async def set_training_mode(req: TrainingModeRequest) -> Dict[str, object]:
         runtime.active_mode = req.mode
         runtime.drill_running = req.running
         runtime._drill_cursor = 0
+        if not req.running or req.mode != "mode_c":
+            runtime._cancel_scheduled_rally_fire()
         if req.speed_limit_pct is not None:
             runtime.speed_limit_pct = req.speed_limit_pct
         if req.preset_id:
             if req.preset_id not in PRESET_DRILLS:
                 raise HTTPException(status_code=404, detail=f"Unknown preset_id: {req.preset_id}")
             runtime.active_plan = PRESET_DRILLS[req.preset_id]
-        if req.policy in ("anti_recovery", "weakness_attack", "corrective_feed"):
+        if req.policy in ("anti_recovery", "weakness_attack", "corrective_feed", "simulated_opponent"):
             runtime.coach.policy = req.policy
+            if req.policy != "simulated_opponent":
+                runtime._cancel_scheduled_rally_fire()
+            elif req.running:
+                runtime._last_rally_activity_s = 0.0  # kick off opening rally ball immediately
+        if req.opponent_style is not None:
+            if req.opponent_style not in OPPONENT_STYLES:
+                raise HTTPException(status_code=404, detail=f"Unknown opponent_style: {req.opponent_style}")
+            runtime.opponent.update_config(style_id=req.opponent_style)
+        if req.style_adherence_pct is not None:
+            runtime.opponent.update_config(style_adherence_pct=req.style_adherence_pct)
+        if req.min_predict_frames is not None:
+            runtime.opponent.update_config(min_predict_frames=req.min_predict_frames)
+            runtime.incoming_predictor.set_min_frames(req.min_predict_frames)
         return {
             "active_mode": runtime.active_mode,
             "drill_running": runtime.drill_running,
             "speed_limit_pct": runtime.speed_limit_pct,
             "coach_policy": runtime.coach.policy,
+            "opponent_config": runtime.opponent.config_dict(),
             "active_plan": runtime.active_plan.to_dict(),
         }
 
@@ -709,13 +1023,35 @@ def create_app(
         )
         return {"ok": True, "decision": dec.to_dict()}
 
+    @api.post("/api/v1/vision/shuttle_frame")
+    async def ingest_shuttle_frame(req: ShuttleFrameRequest) -> Dict[str, object]:
+        try:
+            if req.frames:
+                last_res: Dict[str, Any] = {"prediction": None, "decision": None, "solution": None}
+                for idx, item in enumerate(req.frames):
+                    payload = dict(item)
+                    if req.reset and idx == 0:
+                        payload["reset"] = True
+                    last_res = runtime._handle_incoming_shuttle_frame(payload, compute_decision_always=True)
+                return {"ok": True, **last_res}
+            res = runtime._handle_incoming_shuttle_frame(req.model_dump(), compute_decision_always=True)
+            return {"ok": True, **res}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @api.websocket("/ws/v1/vision/rallypaw")
     async def ws_vision_rallypaw(ws: WebSocket) -> None:
         await ws.accept()
         try:
             while True:
                 msg = await ws.receive_json()
-                if "player_x" in msg and "player_y" in msg:
+                has_shuttle = ("u_px" in msg and "v_px" in msg) or ("x" in msg and "y" in msg and "z" in msg) or ("shuttle_x" in msg)
+                if has_shuttle:
+                    if "shuttle_x" in msg and "x" not in msg:
+                        msg = {**msg, "x": msg["shuttle_x"], "y": msg.get("shuttle_y"), "z": msg.get("shuttle_z")}
+                    res = runtime._handle_incoming_shuttle_frame(msg, compute_decision_always=True)
+                    await ws.send_json({"ok": True, **res})
+                elif "player_x" in msg and "player_y" in msg:
                     runtime._handle_vision_dict(msg)
                     dec = runtime.coach.decide_next(
                         base_speed_limit_pct=runtime.speed_limit_pct,
