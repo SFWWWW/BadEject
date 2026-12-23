@@ -84,6 +84,7 @@
 3. **[03 BadBus v1 扩展协议与 RallyPaw 协同契约](docs/03_badbus_eject_protocol.md)** —— 20 B 包头、`0x30–0x34` 精确结构、Level 1/2 `RallyPaw` 接口与四端因果时间轴对齐。
 4. **[04 RK4 弹道反演、九宫格标定与双模离线 AI 设计](docs/04_ballistics_and_ai_modes.md)** —— 二次空气阻力 RK4 模型、`RallyPaw` 对齐九宫格编码、`Mode B/C` 算法说明。
 5. **[05 ESP32-S3 固件烧录、四级安全上电与九宫格实机标定指南](docs/05_firmware_bringup_and_calibration.md)** —— Arduino/PlatformIO 双方式烧录、Level 1–4 渐进上电验收、LUT 偏置标定与排错表。
+6. **[06 大学生科研立项申请书与文献综述（Proposal）](docs/06_grant_proposal_and_literature_review.md)** —— 完整立项申报书（中英文摘要、四主题 17 篇同行评审文献综述、三大研究空白、四端技术路线、已有工程基础、部活对照实验设计、双档预算与参考文献）。
 
 ---
 
