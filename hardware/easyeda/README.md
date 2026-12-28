@@ -1,6 +1,8 @@
-# BadEject 立创EDA 原生原理图与 PCB 工程（`EasyEDA Pro V2.2` + `标准版 JSON`）
+# BadEject 立创EDA 工程目录（v2 MCP 重画指令 + v1 合成参考）
 
-> 本目录收录由单一硬件真源 [generate_carrier_kicad.py](../carrier_pcb_phase1/generate_carrier_kicad.py) 自动派生并完成 LVS / 几何一致性校验的 **立创EDA（EasyEDA）原生工程文件**，覆盖 **立创EDA 专业版（`.epro`）** 与 **立创EDA 标准版（`.json` / `.zip`）** 双格式，可直接导入打开、重建铺铜并对接嘉立创打样与经济型单面 SMT 贴片。
+> [!WARNING]
+> **打样警示（2026-12-28 第三方审查）**：本目录内的 **`BadEject_Carrier_v1.epro` 及 `std_edition/` 为早期脚本合成参考文件，未经立创客户端真实 ERC/DRC，且缺少保险丝、防反接、真实高边硬急停、WS2812B 电平转换及 Buck 降压，严禁直接导出 Gerber 打样！**  
+> **正式打样请使用本地立创EDA 专业版 MCP Agent 按 [EASYEDA_MCP_REBUILD_INSTRUCTION.md](EASYEDA_MCP_REBUILD_INSTRUCTION.md) 调用官方系统库元件从零重画 `BadEject_Carrier_v2`**，并用 [scripts/download_easyeda_to_d.ps1](../../scripts/download_easyeda_to_d.ps1) 一键拉取指令书与全部 v1 参考文件至 `D:\AI\PCB1\BadEject`。
 
 ---
 
@@ -8,7 +10,8 @@
 
 | 文件 | 格式 / 用途 | 说明 |
 | :--- | :--- | :--- |
-| [BadEject_Carrier_v1.epro](BadEject_Carrier_v1.epro) | **立创EDA 专业版 V2.2 原生工程** | 完整打包 A3 原理图（5 大功能分区，19 个符号）、86.0 × 62.0 mm 双层 PCB（15 个去重封装、232 段铜线、58 个过孔、29 条有效网络、4 个 M3 NPTH 安装孔、`BOT_GND` 底层铺铜）、JLCPCB 两层板 DRC 规则及器件属性（40 颗一期贴片 + 7 颗二期 DNP） |
+| **[EASYEDA_MCP_REBUILD_INSTRUCTION.md](EASYEDA_MCP_REBUILD_INSTRUCTION.md)** | **v2.0 MCP 原生重画指令书（正式推荐）** | 完整闭环第三方审查 13 项问题（P0 #1–#2、P1 #3–#7、P2 #8–#13），含 `SY8113BADC`、`SPX3819M5-L-5-0`、`SN74AHCT1G125DBVR`、`AO4407A`、`BAV70` 等官方系统库选型、`95×68 mm` PCB 规范与 ERC/DRC 验收门禁 |
+| [BadEject_Carrier_v1.epro](BadEject_Carrier_v1.epro) | **v1 合成工程（仅参考，勿直接打样）** | 早期脚本打包 A3 原理图（5 大功能分区，19 个符号）、86.0 × 62.0 mm 双层 PCB（15 个去重封装、232 段铜线、58 个过孔、29 条有效网络、4 个 M3 NPTH 安装孔、`BOT_GND` 底层铺铜），仅作布局与引脚对照 |
 | [std_edition/BadEject_Carrier_v1_SCH_Std.json](std_edition/BadEject_Carrier_v1_SCH_Std.json) | 立创EDA 标准版原理图（`docType=1`） | 兼容标准版直接打开导入的 JSON 原理图 |
 | [std_edition/BadEject_Carrier_v1_PCB_Std.json](std_edition/BadEject_Carrier_v1_PCB_Std.json) | 立创EDA 标准版 PCB（`docType=3`） | 兼容标准版直接打开导入的 86.0 × 62.0 mm PCB（含全部焊盘、走线、过孔与底层铺铜边界） |
 | [std_edition/BadEject_Carrier_v1_EasyEDA_Std.zip](std_edition/BadEject_Carrier_v1_EasyEDA_Std.zip) | 标准版打包压缩包 | 包含上述标准版原理图与 PCB 两份 JSON 文件 |

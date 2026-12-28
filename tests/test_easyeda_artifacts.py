@@ -483,6 +483,49 @@ class TestEasyEDAArtifacts(unittest.TestCase):
         ):
             self.assertIn(f"{base}/{rel}", expanded_bat, f"Missing download URL for {rel}")
 
+    def test_mcp_rebuild_instruction_and_powershell_downloader(self) -> None:
+        import re
+
+        instr_path = EASYEDA_DIR / "EASYEDA_MCP_REBUILD_INSTRUCTION.md"
+        self.assertTrue(instr_path.is_file(), "Missing EASYEDA_MCP_REBUILD_INSTRUCTION.md")
+        instr_raw = instr_path.read_bytes()
+        self.assertGreater(len(instr_raw), 10_000, "EASYEDA_MCP_REBUILD_INSTRUCTION.md unexpectedly short")
+        instr_text = instr_raw.decode("utf-8")
+
+        for token in (
+            "SY8113BADC",
+            "SPX3819M5-L-5-0",
+            "SN74AHCT1G125DBVR",
+            "AO4407A",
+            "BAV70",
+            "SMBJ18A",
+            "1N4148W",
+            "C318884",
+            "R_PHOTO",
+            "15k",
+            "95.0",
+            "68.0",
+            "Shift+B",
+            "ERC",
+            "DRC",
+            "NC_LOOP",
+        ):
+            self.assertIn(token, instr_text, f"Missing required v2 design token '{token}' in rebuild instruction")
+
+        ps1_path = ROOT / "scripts/download_easyeda_to_d.ps1"
+        self.assertTrue(ps1_path.is_file(), "Missing scripts/download_easyeda_to_d.ps1")
+        ps1_raw = ps1_path.read_bytes()
+        self.assertTrue(ps1_raw.startswith(b"\xef\xbb\xbf"), "PS1 script must start with UTF-8 BOM for PowerShell 5.1")
+        self.assertIn(b"\r\n", ps1_raw, "PS1 script must use CRLF line endings")
+        self.assertEqual(ps1_raw.replace(b"\r\n", b"").count(b"\n"), 0, "PS1 script has bare LF line endings")
+
+        ps1_text = ps1_raw.decode("utf-8-sig")
+        self.assertIn(r"D:\AI\PCB1\BadEject", ps1_text)
+        remote_paths = re.findall(r"Remote\s*=\s*'([^']+)'", ps1_text)
+        self.assertEqual(len(remote_paths), 15, f"Expected 15 downloaded files in PS1, found {len(remote_paths)}")
+        for rel in remote_paths:
+            self.assertTrue((ROOT / rel).is_file(), f"PS1 references missing repo file: {rel}")
+
 
 if __name__ == "__main__":
     unittest.main()
