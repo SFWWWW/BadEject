@@ -42,6 +42,7 @@
 - **嘉立创经济型单面 SMT 载板（`86.0 × 62.0 mm` 2 层 FR4，47 封装 / 40 Top 贴片 / 7 颗二期 DNP 预留，零重叠 + 100% LVS + 线距 DRC 通过）**：
   - 下单说明与引脚表：[hardware/carrier_pcb_phase1/README.md](hardware/carrier_pcb_phase1/README.md)
   - KiCad 工程与贴片清单：[badeject_carrier_v1.kicad_pcb](hardware/carrier_pcb_phase1/badeject_carrier_v1.kicad_pcb) · [bom_jlcpcb.csv](hardware/carrier_pcb_phase1/bom_jlcpcb.csv) · [cpl_jlcpcb.csv](hardware/carrier_pcb_phase1/cpl_jlcpcb.csv)
+  - **立创EDA 原生工程与一键下载**：[hardware/easyeda/README.md](hardware/easyeda/README.md) · 专业版 [BadEject_Carrier_v1.epro](hardware/easyeda/BadEject_Carrier_v1.epro) · 标准版 [ZIP](hardware/easyeda/std_edition/BadEject_Carrier_v1_EasyEDA_Std.zip) · Windows 一键下载至 `D:\AI\PCB1\BadEject`：[scripts/download_easyeda_to_d.bat](scripts/download_easyeda_to_d.bat)
 - **4 份已校验水密流形 3D 打印结构件（PETG）与 OpenSCAD 源码**：
   - 打印参数与组装指南：[hardware/mechanical/README.md](hardware/mechanical/README.md) · [badeject_mech.scad](hardware/mechanical/badeject_mech.scad)
   - STL 模型：[friction_wheel_hub_68mm.stl](hardware/mechanical/friction_wheel_hub_68mm.stl) · [launch_chute_shroud.stl](hardware/mechanical/launch_chute_shroud.stl) · [feeder_escapement_base.stl](hardware/mechanical/feeder_escapement_base.stl) · [pitch_yaw_gimbal_yoke.stl](hardware/mechanical/pitch_yaw_gimbal_yoke.stl)

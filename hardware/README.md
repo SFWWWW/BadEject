@@ -11,6 +11,7 @@
 | **硬件版本号真源** | [VERSION](VERSION) | 当前为 `0.1.0`（与 `BadArm` 保持同源软硬件独立版本管理） |
 | **一期采购 BOM 与防卡设计指南** | [docs/02_bom_and_mechanical_guide.md](../docs/02_bom_and_mechanical_guide.md) | ¥677–927 淘宝采购清单、6 大避坑指南、球场动力学验算与二期旧球防卡预留方案 |
 | **嘉立创 ESP32-S3 通用载板** | [carrier_pcb_phase1/](carrier_pcb_phase1/) | `86.0 × 62.0 mm` 2 层 FR4 单面经济型 SMT，含 `ESP32-S3 SuperMini` 插座、双 ESC / 三路舵机防误转下拉、肖特基抗掉电隔离、物理急停检测及 4 组二期 DNP 预留口（光电防卡/辅助拨球/超声波近距/测速） |
+| **立创EDA 原生工程（专业版 + 标准版）** | [easyeda/](easyeda/) | 由 KiCad 主真源自动派生的 EasyEDA Pro V2.2 `.epro` 与标准版 `.json`/`.zip` 工程、预览图及同步 BOM/CPL（Windows 可用 [scripts/download_easyeda_to_d.bat](../scripts/download_easyeda_to_d.bat) 一键下载至 `D:\AI\PCB1\BadEject`） |
 | **核心 3D 打印机械件** | [mechanical/](mechanical/) | Ø68 mm 摩擦轮毂、全封闭双轮安全防护发射膛（含光电孔预留）、Ø75 mm 极简分球座、双轴云台支架（OpenSCAD + 4 份已校验水密流形 STL） |
 
 ---
@@ -24,9 +25,13 @@ python3 hardware/carrier_pcb_phase1/generate_carrier_kicad.py
 # 2. 重新渲染 2D PCB 布局图与系统原理框图
 python3 hardware/carrier_pcb_phase1/render_pcb_preview.py
 
-# 3. 重新生成 4 份水密二值 STL 与机械总览图
+# 3. 重新生成立创EDA 专业版 .epro 与标准版 JSON/ZIP 并渲染预览
+python3 hardware/easyeda/generate_easyeda.py
+python3 hardware/easyeda/render_easyeda_preview.py
+
+# 4. 重新生成 4 份水密二值 STL 与机械总览图
 python3 hardware/mechanical/generate_mech_stl.py
 
-# 4. 运行全套硬件自动化校验测试
+# 5. 运行全套软硬件与立创EDA 自动化校验测试
 python3 -m unittest discover -s tests -v
 ```
