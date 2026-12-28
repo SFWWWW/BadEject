@@ -54,9 +54,9 @@ set "URL=%~1"
 set "OUT=%~2"
 echo [下载] %OUT%
 where curl.exe >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
+if not errorlevel 1 (
     curl.exe -fL --retry 3 --connect-timeout 15 -sS -o "%OUT%" "%URL%"
-    if %ERRORLEVEL% NEQ 0 (
+    if errorlevel 1 (
         echo [重试] curl.exe 失败，尝试使用 PowerShell Invoke-WebRequest...
         powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -Uri '%URL%' -OutFile '%OUT%'"
     )

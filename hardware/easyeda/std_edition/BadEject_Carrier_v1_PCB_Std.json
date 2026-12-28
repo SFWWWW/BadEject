@@ -37,7 +37,7 @@
   },
   "shape": [
     "TRACK~0.6~10~~0 0 338.583 0 338.583 244.094 0 244.094 0 0~gge1~0",
-    "TEXT~L~79.29~8.66~0.6~0~none~3~~4.5~BadEject Carrier v1.0 (86x62mm) | ESP32-S3 SuperMini~~gge2",
+    "TEXT~L~79.29~237.8~0.6~0~none~3~~4.5~BadEject Carrier v1.0 (86x62mm) | ESP32-S3 SuperMini~~gge2",
     "HOLE~15.748~15.748~12.598~gge3~0",
     "HOLE~322.835~15.748~12.598~gge4~0",
     "HOLE~15.748~228.346~12.598~gge5~0",

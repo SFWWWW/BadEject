@@ -1213,7 +1213,7 @@ def build_std_pcb_json(
     shapes.append(f"TRACK~0.6~10~~0 0 {bw} 0 {bw} {bh} 0 {bh} 0 0~{ng()}~0")
 
     # Silkscreen title (layer 3)
-    shapes.append(f"TEXT~L~{round(bw / 2.0 - 90, 2)}~{round(2.2 * MM_TO_STD, 2)}~0.6~0~none~3~~4.5~BadEject Carrier v1.0 (86x62mm) | ESP32-S3 SuperMini~~{ng()}")
+    shapes.append(f"TEXT~L~{round(bw / 2.0 - 90, 2)}~{round(60.4 * MM_TO_STD, 2)}~0.6~0~none~3~~4.5~BadEject Carrier v1.0 (86x62mm) | ESP32-S3 SuperMini~~{ng()}")
 
     # 4x M3 NPTH Mounting Holes
     hole_dia = round(3.2 * MM_TO_STD, 3)
